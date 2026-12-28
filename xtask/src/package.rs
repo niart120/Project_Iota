@@ -14,7 +14,7 @@ use zip::{ZipArchive, ZipWriter, write::SimpleFileOptions};
 use crate::{Result, notices, read_nonempty};
 
 const TARGET: &str = "x86_64-pc-windows-msvc";
-const FILES: &[&str] = &[
+pub const FILES: &[&str] = &[
     "LICENSE",
     "iota.example.toml",
     "docs/settings.md",
@@ -179,7 +179,7 @@ fn archive(binary: &[u8], third_party: &[u8]) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
-fn sha256(data: &[u8]) -> String {
+pub fn sha256(data: &[u8]) -> String {
     Sha256::digest(data)
         .iter()
         .map(|b| format!("{b:02x}"))
