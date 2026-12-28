@@ -33,7 +33,11 @@
 
 ### 配布 ZIP の共通検査
 
-GitHub Actions では [Release candidate](../.github/workflows/release.yml) を `gh workflow run release.yml --ref main` で手動実行する。起動時点の `main` に対し、PR と同じ CI、梱包、展開後の検査を順に行う。成功時は実行概要に版番号、コミット、ビルド環境、ZIP 名と SHA-256、検査結果を記録する。EXE の SHA-256 はログで確認できる。ZIP とチェックサムはジョブ終了後に残らず、タグやリリースも作成しない。
+GitHub Actions では [Release candidate](../.github/workflows/release.yml) を `gh workflow run release.yml --ref main` で手動実行する。起動時点の `main` に対し、PR と同じ CI、梱包、展開後の検査を順に行う。成功時は実行概要に版番号、コミット、ビルド環境、ZIP 名と SHA-256、検査結果を記録する。EXE の SHA-256 はログで確認できる。既定では ZIP とチェックサムを保存しない。
+
+Draft Release を作成する場合だけ `-f create_draft=true` を付ける。製品の `Cargo.toml` の版番号に `v` を付け、検査したコミットを対象に、生成したリリースノートと検査済みの ZIP・チェックサムを下書きに保存する。タグ作成と正式公開は行わない。追加試験には下書きに添付した ZIP を使う。
+
+同名のタグ、公開版、下書きがあれば処理を停止する。添付や照合に失敗した場合も、残った下書きの対象コミットと添付物を確認する。再実行で既存の下書きや添付物を削除・上書きすることはない。
 
 CI と梱包ジョブはそれぞれ独立して Cargo の依存関係とそのビルド結果をキャッシュする。IOTA と `xtask` のビルド結果、配布 ZIP はキャッシュに含めない。
 
