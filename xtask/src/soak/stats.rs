@@ -181,8 +181,11 @@ impl Trial<'_> {
         let cpu_cores = self.inputs.last().and_then(|r| {
             let base = &self.run["baseline"];
             let dt = r.usage.at_us - base["at_us"].as_i64()?;
+            if dt <= 0 {
+                return None;
+            }
             let cpu = r.usage.cpu_us.checked_sub(base["cpu_us"].as_u64()?)?;
-            (dt > 0).then(|| cpu as f64 / dt as f64)
+            Some(cpu as f64 / dt as f64)
         });
         if self.run["completed"] == true {
             let suffix = format!("-{}", self.run["pid"]);
