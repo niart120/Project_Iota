@@ -135,9 +135,12 @@ async fn http_drain_interrupts_io_but_waits_for_the_servers_result() {
 #[tokio::test]
 async fn rejects_wrong_host_or_origin_before_input() {
     let (_, r, input_worker) = fixture();
+    let host = default_host();
+    let origin = format!("http://{host}");
+    let other = format!("other:{}", Config::default().port);
     for (host, origin) in [
-        ("other:8000", "http://localhost:8000"),
-        ("localhost:8000", "http://localhost:9000"),
+        (other.as_str(), origin.as_str()),
+        (host.as_str(), "http://localhost:9000"),
     ] {
         let response = r
             .clone()
@@ -332,21 +335,23 @@ async fn common_layers_cover_rejections_and_log_once_per_request() {
     let (s, input_worker) = server(c, log);
     let r = api::router(s.clone());
     let mut expected = vec![];
+    let origin = format!("http://{}", default_host());
+    let elsewhere = format!("http://elsewhere:{}", s.c.port);
     for (path, method, origin, status) in [
         ("/api/v1/input/status", "POST", None, 200),
         ("/api/v1/clock?extra=1", "POST", None, 400),
         ("/api/v1/clock", "GET", None, 405),
         ("/missing", "POST", None, 404),
         ("/missing", "POST", Some("null"), 403),
-        ("/api/v1/status", "POST", Some("http://elsewhere:8000"), 403),
-        ("/mcp", "POST", Some("http://localhost:8000"), 200),
+        ("/api/v1/status", "POST", Some(elsewhere.as_str()), 403),
+        ("/mcp", "POST", Some(origin.as_str()), 200),
         ("/mcp", "POST", Some("http://localhost:8001"), 403),
         ("/mcp", "GET", None, 405),
     ] {
         let mut req = Request::builder()
             .method(method)
             .uri(path)
-            .header("host", "127.0.0.1:8000")
+            .header("host", format!("127.0.0.1:{}", s.c.port))
             .header("content-type", "application/json")
             .header("accept", "application/json, text/event-stream");
         if let Some(value) = origin {
@@ -396,10 +401,10 @@ async fn both_protocols_reject_missing_or_duplicate_host_and_duplicate_origin() 
         for (hosts, origins) in [(0, 0), (2, 0), (1, 2)] {
             let mut req = Request::post(path);
             for _ in 0..hosts {
-                req = req.header("host", "localhost:8000");
+                req = req.header("host", default_host());
             }
             for _ in 0..origins {
-                req = req.header("origin", "http://localhost:8000");
+                req = req.header("origin", format!("http://{}", default_host()));
             }
             let res = r
                 .clone()
@@ -439,7 +444,7 @@ async fn http_accepts_only_application_json() {
         ("text/plain", 415),
     ] {
         let req = Request::post("/api/v1/clock")
-            .header("host", "localhost:8000")
+            .header("host", default_host())
             .header("content-type", mime)
             .body(Body::from("{}"))
             .unwrap();

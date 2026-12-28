@@ -4,7 +4,7 @@ HTTP API と MCP クライアントを実装する際の共通ルール、接続
 
 ## 接続先と前提
 
-- 同一 PC の `http://127.0.0.1:8000`（ポートは設定に合わせる）へ接続します。認証や事前セッションの確立は不要です。
+- 同一 PC の `http://127.0.0.1:10740`（ポートは設定に合わせる）へ接続します。認証や事前セッションの確立は不要です。
 - HTTP・MCP 共通で次のヘッダー制約を適用し、違反時は HTTP `403` を返します（CORS 公開は行いません）。
   - `Host`: 待受ポート付きの `127.0.0.1` または `localhost`（ポート `80` のみポート省略可）
   - `Origin`: 省略、または許可されたホスト・ポートの `http://` オリジン（`null` や重複ヘッダーは拒否）
@@ -81,7 +81,7 @@ from urllib.request import Request, urlopen
 
 def post(path, **args):
     req = Request(
-        "http://127.0.0.1:8000/api/v1/" + path,
+        "http://127.0.0.1:10740/api/v1/" + path,
         json.dumps(args).encode(),
         {"Content-Type": "application/json"},
     )
@@ -135,7 +135,7 @@ finally:
 
 ## MCP
 
-Streamable HTTP の URL は `http://127.0.0.1:8000/mcp` です。全 12 ツールの定義は [docs/mcp-tools.json](mcp-tools.json) にあります。
+Streamable HTTP の URL は `http://127.0.0.1:10740/mcp` です。全 12 ツールの定義は [docs/mcp-tools.json](mcp-tools.json) にあります。
 
 - `POST` で `Content-Type: application/json` と `Accept: application/json, text/event-stream` を指定します。
 - 応答は JSON、通知の受理は HTTP `202`。サーバー起点のイベント配信はなく `GET` は `405`、セッション ID は不要です。
@@ -176,7 +176,7 @@ headers = {
     "Mcp-Method": "tools/call",
     "Mcp-Name": "clock",
 }
-req = Request("http://127.0.0.1:8000/mcp", json.dumps(body).encode(), headers)
+req = Request("http://127.0.0.1:10740/mcp", json.dumps(body).encode(), headers)
 with urlopen(req) as res:
     print(json.load(res)["result"]["structuredContent"]["now_us"])
 ```
@@ -332,13 +332,15 @@ MCP の通信エラーは HTTP ステータスを確認します（例: `Accept`
 
 ### 凍結後の変更規則
 
-後方互換性とは、従来のクライアントが新しいサーバーへ同じ条件で要求を送り、従来どおり操作・解釈できることを指します。
+API の後方互換性とは、従来のクライアントが新しいサーバーへ同じ条件で要求を送り、従来どおり操作・解釈できることを指します。
+
+待受ポートは製品の起動設定です。既定ポートだけを変更する場合は、OpenAPI の `servers` にある `port` の既定値を更新し、`info.version` と HTTP の経路、MCP の経路とツール仕様は維持します。既存の接続先に影響するため、リリースノートで新旧の番号と移行方法を案内します。
 
 | 変更箇所 | 互換性を保てる例 | 破壊的な変更の例 |
 |---|---|---|
 | 操作と引数 | 操作の追加、省略時の挙動が変わらない任意引数の追加 | 操作の削除・改名、引数の必須化、受理範囲の縮小 |
 | 応答とエラー | 補足項目や任意ヘッダーの追加、新失敗コードの追加（既存条件・意味を変えない範囲） | 必須項目の欠落、新規の `null` や列挙値の返却、画像情報の `_meta` からの移動、既存コードの改名・再利用 |
-| 振る舞いと配信 | 既存指定に影響しない選択肢の追加 | 既定値、時間単位、実行順、取消効果、必須ヘッダーやバイナリ配置の変更 |
+| 振る舞いと配信 | 既存指定に影響しない選択肢の追加 | API 引数の既定値、時間単位、実行順、取消効果、必須ヘッダーやバイナリ配置の変更 |
 
 - HTTP の経路はメジャー番号で管理します（`/api/v1`）。`info.version` は `1.0.0` を起点に、訂正は `1.0.1`、互換追加は `1.1.0`、破壊的変更は `2.0.0` と `/api/v2` のように更新します（旧版の並行提供は保証しません）。`openapi` は仕様書の書式版、`status.version` は IOTA 本体の版です。
 - MCP プロトコル版とツール仕様は別管理で、変更は製品の変更履歴で告知します。`operationId` と主要型名は極力維持しますが、各言語クライアント生成器のソース互換性は保証しません。

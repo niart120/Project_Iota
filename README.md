@@ -7,7 +7,7 @@ Windows 11 x64 向けのゲーム I/O プロキシです。PC に接続したゲ
 
 ## 配布版の入手と起動
 
-GitHub Releases からソースアーカイブではなく Windows 用 ZIP（`iota-v1.0.0-windows-x64.zip`）を入手し、書き込み可能なフォルダへ展開して `iota.exe` を起動します。実行に Rust や Python は不要です。
+GitHub Releases から Windows 用 ZIP を入手し、書き込み可能なフォルダへ展開して `iota.exe` を起動します。実行に Rust や Python は不要です。配布版の既定ポートは ZIP 同梱の `README.md` で確認できます。
 
 動作環境（Ponkan 使用時のドライバー準備など）と初回手順は [配布用起動ガイド](README.dist.md)（ZIP では直下の `README.md`）を参照してください。
 
@@ -26,14 +26,14 @@ GitHub Releases からソースアーカイブではなく Windows 用 ZIP（`io
 別の PowerShell から状態照会・静止画取得・入力停止を行います。終了はサーバー側のコンソールで `Ctrl+C` を実行します。
 
 ```powershell
-$base = "http://127.0.0.1:8000/api/v1"
+$base = "http://127.0.0.1:10740/api/v1"
 $opts = @{ Method = "Post"; ContentType = "application/json"; Body = "{}" }
 Invoke-RestMethod @opts "$base/status"
 Invoke-WebRequest @opts -UseBasicParsing "$base/video/observe" -OutFile frame.png
 Invoke-RestMethod @opts "$base/input/stop"
 ```
 
-MCP の Streamable HTTP URL は `http://127.0.0.1:8000/mcp` です。実機を使う場合は [設定例](iota.example.toml) をコピーして接続先を記述し、`--config` で指定します。
+MCP の Streamable HTTP URL は `http://127.0.0.1:10740/mcp` です。実機を使う場合は [設定例](iota.example.toml) をコピーして接続先を記述し、`--config` で指定します。
 
 ## 注意事項
 
@@ -114,7 +114,7 @@ cargo soak dist/iota-v1.0.0-windows-x64.zip target/preflight 150
 
 `cargo xtask package` は製品を release ビルドし、`iota-v1.0.0-windows-x64.zip` と `.zip.sha256` を作成します。ファイル名のバージョンは製品の `Cargo.toml` に従います。どちらかが既にある場合は上書きせず終了します。同じ版を再梱包するときは `cargo xtask package target/candidate` のように別の出力先を指定してください。
 
-`cargo xtask verify` は指定した ZIP 内の EXE を実行します。自分で作成した信頼できる ZIP と、その隣の `.zip.sha256` を使用してください。既定ポート 8000 と設定例のポートを空け、Ctrl+Break を送れる Windows コンソールから実行します。実機の列挙・接続は行いません。[配布時の検証](docs/acceptance-plan.md#完成後の配布時の検証)に、検査範囲と追加試験の選び方を記載しています。
+`cargo xtask verify` は指定した ZIP 内の EXE を実行します。自分で作成した信頼できる ZIP と、その隣の `.zip.sha256` を使用してください。既定ポート 10740 と設定例のポートを空け、Ctrl+Break を送れる Windows コンソールから実行します。実機の列挙・接続は行いません。[配布時の検証](docs/acceptance-plan.md#完成後の配布時の検証)に、検査範囲と追加試験の選び方を記載しています。
 
 `cargo soak` も同じ ZIP とチェックサムを使用します。測定側を release ビルドし、指定秒数の並行負荷をかけます。出力先は試行ごとに新しくしてください。[測定条件と記録の読み方](docs/acceptance-plan.md#連続運転の設計)を参照してください。
 

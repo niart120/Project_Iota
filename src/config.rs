@@ -69,7 +69,7 @@ impl Default for Settings {
 impl Default for Config {
     fn default() -> Self {
         Self {
-            port: 8000,
+            port: 10740,
             input: None,
             video: None,
             audio: None,

@@ -34,7 +34,7 @@ cd C:\iota
 .\iota.exe
 ```
 
-コンソールに `[info] starting 127.0.0.1:8000` が表示されます。確認したら `Ctrl+C` で終了します（`[info] shutdown` が表示されます）。
+コンソールに `[info] starting 127.0.0.1:10740` が表示されます。確認したら `Ctrl+C` で終了します（`[info] shutdown` が表示されます）。
 
 ### 3. モック設定の作成と起動
 
@@ -48,14 +48,14 @@ cd C:\iota
 }
 ```
 
-`[info] starting 127.0.0.1:8000` に続いて入力・映像・音声の接続ログが表示されます。このウィンドウは終了手順まで開いておきます。
+`[info] starting 127.0.0.1:10740` に続いて入力・映像・音声の接続ログが表示されます。このウィンドウは終了手順まで開いておきます。
 
 ### 4. HTTP での動作確認
 
 別の PowerShell を開き、同じフォルダへ移動してから時計・状態照会と静止画取得を実行します。
 
 ```powershell
-$base = "http://127.0.0.1:8000/api/v1"
+$base = "http://127.0.0.1:10740/api/v1"
 $opts = @{ Method = "Post"; ContentType = "application/json"; Body = "{}" }
 
 Invoke-RestMethod @opts "$base/clock"
@@ -72,7 +72,7 @@ Invoke-WebRequest @opts -UseBasicParsing "$base/video/observe" -OutFile frame.pn
 MCP クライアントを使う場合は、Streamable HTTP の URL に次を設定します（認証・セッション ID 不要）。
 
 ```text
-http://127.0.0.1:8000/mcp
+http://127.0.0.1:10740/mcp
 ```
 
 `status` ツールで 3 系統の接続状態を、`observe` ツールでテスト画像を確認できます。
@@ -128,8 +128,8 @@ Invoke-RestMethod @opts "$base/input/stop"
 
 | 症状 | 原因と対処 |
 |---|---|
-| `port 8000: ...` で起動できない | ポート 8000 が他のプロセスで使われています。TOML の `port` に別のポート番号を指定して起動してください。 |
-| 入力や予約を今すぐ止めたい | `POST http://127.0.0.1:8000/api/v1/input/stop`（本文 `{}`）または MCP の `stop` を実行すると、全予約の取消と全解除を行います。 |
+| `port 10740: ...` で起動できない | ポート 10740 が他のプロセスで使われています。TOML の `port` に別のポート番号を指定して起動してください。 |
+| 入力や予約を今すぐ止めたい | `POST http://127.0.0.1:10740/api/v1/input/stop`（本文 `{}`）または MCP の `stop` を実行すると、全予約の取消と全解除を行います。 |
 | 設定ファイル指定時に起動失敗する | stderr に出力された項目名と期待範囲を確認してください。書式誤り、未知項目、範囲外の値があると起動を拒否します（[起動設定・終了・ログ](docs/settings.md)）。 |
 | `mock.toml` やログを書き込めない | 展開先フォルダまたは `log.path` に書き込み権限がありません。書き込み可能なフォルダへ移すか、TOML の `[log]` で出力先を変更してください。 |
 | DLL エラーが出る・カメラが開けない | 起動には Windows の Media Foundation が必要です。カメラ・マイクのアクセス拒否（`0x80070005`）は Windows のプライバシー設定を確認してください（[Windows の映像・録音デバイス](docs/windows.md)）。Ponkan は x64 の D3XX ドライバーと `FTD3XX.dll` が別途必要です（[映像・音声と Ponkan](docs/media.md)）。 |

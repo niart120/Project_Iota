@@ -83,8 +83,9 @@ pub async fn run(path: &Path) -> Result<()> {
     {
         return Err("設定例に機器指定があるため検査を中止しました".into());
     }
+    const DEFAULT_PORT: u16 = 10740;
     let sample_port = match config.get("port") {
-        None => 8000,
+        None => DEFAULT_PORT,
         Some(port) => u16::try_from(port.as_integer().ok_or("設定例のポートが不正です")?)?,
     };
     let http = Client::builder()
@@ -92,7 +93,7 @@ pub async fn run(path: &Path) -> Result<()> {
         .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(5))
         .build()?;
-    for (file, port) in [(None, 8000), (Some(sample), sample_port)] {
+    for (file, port) in [(None, DEFAULT_PORT), (Some(sample), sample_port)] {
         server::run(
             root,
             file,

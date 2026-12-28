@@ -7,7 +7,7 @@ Windows 汎用カメラ（Media Foundation）と WASAPI 録音デバイスの指
 `POST /api/v1/video/list` と `POST /api/v1/audio/list` に `{}` を送り、`devices` 配列の `name`（表示名）と `device`（接続用識別子）を確認します。
 
 ```powershell
-$base = 'http://127.0.0.1:8000/api/v1'
+$base = 'http://127.0.0.1:10740/api/v1'
 $opts = @{ Method = 'Post'; ContentType = 'application/json' }
 $video = (Invoke-RestMethod @opts "$base/video/list" -Body '{}').devices
 $audio = (Invoke-RestMethod @opts "$base/audio/list" -Body '{}').devices
