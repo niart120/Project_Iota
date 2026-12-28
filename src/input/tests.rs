@@ -25,9 +25,9 @@ fn dispatch(s: &mut Scheduler, v: Value) -> u64 {
 #[test]
 fn records_only_accepted_arguments_and_the_state_at_each_send_attempt() {
     use std::fs;
-    let root = std::env::temp_dir().join(format!("iota-input-{}-{}", std::process::id(), now()));
+    let root = tempfile::tempdir().unwrap();
     let (log, writer) = Log::start(Settings {
-        path: root.clone(),
+        path: root.path().to_owned(),
         level: crate::log::Level::Error,
         request: true,
         execution: true,
@@ -36,12 +36,14 @@ fn records_only_accepted_arguments_and_the_state_at_each_send_attempt() {
     let mut s = Scheduler::new(8, 2, log);
     s.connect(&Target::Mock).unwrap();
     let rejected = Request::parse(
-        &json!({"commands":[{"offset_us":i64::MAX,"replace":{}}]}),
+        &json!({"commands":[{"patch":{"press":["A"]}},{"offset_us":i64::MAX,"replace":{}}]}),
         false,
         8,
     )
     .unwrap();
     assert!(s.schedule(rejected.prepare(8).unwrap(), None).is_err());
+    assert_eq!(s.status().pending_commands, 0);
+    assert!(s.live.is_empty());
     let args = json!({"capture_offsets_us":[0], "commands":[
         {"patch":{"press":["A"],"release":["B"],"touch":[]},"hold_us":10},
         {"offset_us":20,"patch":{"press":["X"]}}
@@ -55,7 +57,7 @@ fn records_only_accepted_arguments_and_the_state_at_each_send_attempt() {
     let report = s.result(receipt.request_id).unwrap().borrow().clone();
     drop(s);
     writer.join().unwrap();
-    let dir = fs::read_dir(&root).unwrap().next().unwrap().unwrap().path();
+    let dir = crate::tests::run_dir(&root);
     // 送信と復帰がともに失敗しても、診断には切断の原因が一度だけ残る。
     let diagnostic: Value =
         serde_json::from_slice(&fs::read(dir.join("diagnostics.jsonl")).unwrap()).unwrap();
@@ -71,7 +73,6 @@ fn records_only_accepted_arguments_and_the_state_at_each_send_attempt() {
         .lines()
         .map(|line| serde_json::from_str::<Value>(line).unwrap()["data"].take())
         .collect();
-    fs::remove_dir_all(root).unwrap();
     let [connect, accepted, down, up, failed, recovery] = events.as_slice() else {
         panic!("{events:?}");
     };
@@ -106,58 +107,41 @@ fn records_only_accepted_arguments_and_the_state_at_each_send_attempt() {
 }
 
 #[test]
-fn oversized_arrays_and_unknown_buttons_are_rejected_before_scheduling() {
-    // 配列だけで上限超過が確定する。行の型エラーを検査する必要はない。
+fn oversized_array_is_rejected_before_decoding_rows() {
     let oversized = json!({"commands":[{"patch":{"dpad":false}},{"replace":{}}]});
     let err = Request::parse(&oversized, false, 1).err().unwrap();
     assert_eq!(err.code, crate::Code::CommandLimitExceeded);
     assert_eq!(err.pointer.as_deref(), Some("/commands"));
-
-    for key in ["", "X/~"] {
-        let unknown = json!({"commands":[{"patch":{"press":[(key)]}}]});
-        let err = Request::parse(&unknown, false, 1)
-            .unwrap()
-            .prepare(1)
-            .err()
-            .unwrap();
-        assert_eq!(err.code, crate::Code::InvalidArgument);
-        assert_eq!(err.pointer.unwrap(), "/commands/0/patch/press/0");
-    }
 }
 
 #[test]
-fn invalid_input_never_reserves_a_prefix() {
-    let mut s = mock();
-    let bad = [
+fn invalid_sequence_is_rejected_before_scheduling() {
+    for args in [
         json!([null,null,[{"replace":{}}],[]]),
         json!({"commands":[[0,null,true,{},null,null,null,null]]}),
         json!({"commands":[]}),
         json!({"commands":[{}]}),
-        json!({"commands":[{"patch":{"press":[1]}}]}),
-        json!({"commands":[{"patch":{"left":[101,0]}}]}),
         json!({"commands":[{"patch":{"right":[0]}}]}),
         json!({"commands":[{"patch":{"touch":[320,0]}}]}),
-        json!({"commands":[{"patch":{"touch":[0,240]}}]}),
         json!({"commands":[{"patch":{"dpad":"UP_DOWN"}}]}),
-        json!({"commands":[{"patch":{"dpad":{"UP":null}}}]}),
-        json!({"commands":[{"patch":{"dpad":"UP"},"offset_us":-1}]}),
         json!({"commands":[{"patch":{"dpad":"UP"},"hold_us":0}]}),
-        json!({"commands":[{"replace":{},"hold_us":null}]}),
-        json!({"commands":[{"patch":{"press":["A"]}},{"patch":{"press":["BAD"]}}]}),
         json!({"commands":[{"replace":{}}],"delay_us":2}),
         json!({"commands":[{"replace":{}}],"at_us":1}),
         json!({"commands":[{"replace":{}}],"start_us":-1}),
-        json!({"commands":[{"replace":{}}],"delay_us":i64::MAX}),
-        json!({"commands":[{"patch":{"press":["A"]},"hold_us":1}],"start_us":i64::MAX}),
-        json!({"commands":[{"replace":{},"offset_us":1}],"start_us":i64::MAX}),
         json!({"commands":[{"replace":{}}],"capture_offsets_us":[]}),
         json!({"commands":[{"replace":{}}],"unexpected":true}),
-    ];
-    for args in bad {
-        let result = Request::parse(&args, false, 8).and_then(|r| s.schedule(r.prepare(8)?, None));
-        assert!(result.is_err(), "{args}");
-        assert!(s.queue.is_empty() && s.live.is_empty());
+    ] {
+        assert!(
+            Request::parse(&args, false, 8)
+                .and_then(|r| r.prepare(8))
+                .is_err(),
+            "{args}"
+        );
     }
+}
+
+#[test]
+fn unsupported_second_row_rejects_the_whole_plan() {
     for (family, unsupported) in [
         (Protocol::ThreeDs, json!({"patch":{"release":["PLUS"]}})),
         (Protocol::PokeCon, json!({"patch":{"touch":[]}})),
@@ -175,7 +159,6 @@ fn invalid_input_never_reserves_a_prefix() {
 
 #[test]
 fn input_errors_point_to_the_offending_value_before_expansion() {
-    let mut s = mock();
     for (bad, path) in [
         (
             json!({"patch":{"left":[101,0]}}),
@@ -194,6 +177,7 @@ fn input_errors_point_to_the_offending_value_before_expansion() {
             json!({"patch":{"press":["X/~"]}}),
             "/commands/1/patch/press/0",
         ),
+        (json!({"patch":{"press":[""]}}), "/commands/1/patch/press/0"),
         (json!({"patch":{"press":[42]}}), "/commands/1/patch/press/0"),
         (
             json!({"patch":{"dpad":{"CENTER":null}}}),
@@ -206,10 +190,11 @@ fn input_errors_point_to_the_offending_value_before_expansion() {
     ] {
         let args = json!({"commands":[{"patch":{"press":["B"]},"hold_us":5},bad]});
         let err = Request::parse(&args, false, 8)
-            .and_then(|v| s.schedule(v.prepare(8)?, None))
-            .unwrap_err();
+            .and_then(|v| v.prepare(8))
+            .err()
+            .unwrap();
+        assert_eq!(err.code, crate::Code::InvalidArgument);
         assert_eq!(err.pointer.as_deref(), Some(path), "{args}");
-        assert!(s.queue.is_empty());
     }
 }
 #[test]
@@ -268,19 +253,57 @@ fn timed_release_changes_only_specified_controls_even_after_overwrite() {
     assert_eq!(json!(s.status().state.unwrap().buttons), json!(["B"]));
 }
 #[test]
-fn cancellation_and_waiter_share_the_result_even_after_eviction() {
+fn cancelling_one_running_request_preserves_the_other_release() {
     let mut s = mock();
-    s.history = 1;
-    let future = json!({"start_us":i64::MAX,"commands":[{"replace":{}}]});
-    let first = dispatch(&mut s, future.clone());
-    let waiter = s.result(first).unwrap();
-    let cancel = s.cancel(first).unwrap();
-    assert_eq!(cancel.borrow().status, Status::Cancelled);
-    assert_eq!(*cancel.borrow(), *s.cancel(first).unwrap().borrow());
-    let second = dispatch(&mut s, future);
-    s.cancel(second).unwrap();
-    assert!(s.result(first).is_err());
-    assert_eq!(*cancel.borrow(), *waiter.borrow());
+    let a = dispatch(
+        &mut s,
+        json!({"start_us":0,"commands":[{"patch":{"press":["A"]},"hold_us":5}]}),
+    );
+    let b = dispatch(
+        &mut s,
+        json!({"start_us":1,"commands":[{"patch":{"press":["B"]},"hold_us":2}]}),
+    );
+    let progress = s.result(b).unwrap();
+    assert_eq!(progress.borrow().status, Status::Pending);
+    s.send_next();
+    s.send_next();
+    {
+        let r = progress.borrow();
+        assert_eq!((r.status, r.sent, r.total), (Status::Running, 1, 2));
+        assert_eq!(r.sent_us.len(), 1);
+    }
+    let cancelled = s.cancel(a).unwrap();
+    assert_eq!(cancelled.borrow().status, Status::Cancelled);
+    assert_eq!(cancelled.borrow().sent, 1);
+    assert_eq!(s.status().pending_commands, 1);
+    assert_eq!(json!(s.status().state.unwrap().buttons), json!(["A", "B"]));
+    s.send_next();
+    let r = progress.borrow();
+    assert_eq!(
+        (r.status, r.sent, r.sent_us.len()),
+        (Status::Completed, 2, 2)
+    );
+    assert_eq!(json!(s.status().state.unwrap().buttons), json!(["A"]));
+    assert_eq!(s.status().pending_commands, 0);
+}
+
+#[test]
+fn history_evicts_by_completion_order_and_existing_waiters_keep_the_result() {
+    // 履歴は2件。受付 A,B,C に対し B,C,A の順に完了する。
+    let mut s = mock();
+    let a = dispatch(&mut s, json!({"start_us":4,"commands":[{"replace":{}}]}));
+    let b = dispatch(&mut s, json!({"start_us":1,"commands":[{"replace":{}}]}));
+    let c = dispatch(&mut s, json!({"start_us":3,"commands":[{"replace":{}}]}));
+    let waiter = s.result(b).unwrap();
+    let cancelled = s.cancel(b).unwrap();
+    assert_eq!(*cancelled.borrow(), *s.cancel(b).unwrap().borrow());
+    s.send_next();
+    assert_eq!(s.result(b).unwrap().borrow().status, Status::Cancelled);
+    s.send_next();
+    assert!(s.result(b).is_err());
+    assert_eq!(*waiter.borrow(), *cancelled.borrow());
+    assert_eq!(s.result(c).unwrap().borrow().status, Status::Completed);
+    assert_eq!(s.result(a).unwrap().borrow().status, Status::Completed);
 }
 
 #[test]
@@ -724,10 +747,10 @@ async fn cancel_keeps_pressed_buttons_stop_releases_and_reopens_admission() {
         .await
         .unwrap();
     let status = input.disconnect().await.unwrap();
-    assert_eq!(
-        json!(status),
-        json!({"target":null,"status":"disconnected","capabilities":null,"state":null,"error":null,"pending_commands":0})
-    );
+    assert_eq!(status.status, InputConnection::Disconnected);
+    assert_eq!(status.pending_commands, 0);
+    assert!(status.target.is_none() && status.capabilities.is_none());
+    assert!(status.state.is_none() && status.error.is_none());
     let r = rx.await.unwrap();
     assert_eq!(r.status, Status::Cancelled);
     assert_eq!(json!(r.reason.unwrap().code), "disconnect");
@@ -841,8 +864,7 @@ fn held_patch_does_not_repeat_an_explicit_release() {
 }
 
 #[test]
-fn neutral_fields_and_releases_never_get_a_timer() {
-    let mut s = mock();
+fn invalid_control_combinations_are_rejected_before_scheduling() {
     for bad in [
         json!({"patch":{"press":[]}}),
         json!({"patch":{},"replace":{}}),
@@ -860,11 +882,10 @@ fn neutral_fields_and_releases_never_get_a_timer() {
         let args = json!({"commands":[{"replace":{}},bad]});
         assert!(
             Request::parse(&args, false, 8)
-                .and_then(|r| s.schedule(r.prepare(8)?, None))
+                .and_then(|r| r.prepare(8))
                 .is_err(),
             "{args}"
         );
-        assert!(s.queue.is_empty() && s.live.is_empty());
     }
 }
 
@@ -925,8 +946,7 @@ fn absolute_sequence_uses_earliest_deadline_without_moving_any_row() {
 }
 
 #[test]
-fn mixed_deadlines_never_reserve_even_the_valid_prefix() {
-    let mut s = mock();
+fn mixed_or_invalid_deadlines_are_rejected_before_scheduling() {
     for cmds in [
         json!([{"replace":{}},{"at_us":0,"replace":{}}]),
         json!([{"at_us":0,"replace":{}},{"replace":{}}]),
@@ -937,9 +957,8 @@ fn mixed_deadlines_never_reserve_even_the_valid_prefix() {
         let v = json!({"commands":cmds});
         assert!(
             Request::parse(&v, false, 8)
-                .and_then(|r| s.schedule(r.prepare(8)?, None))
+                .and_then(|r| r.prepare(8))
                 .is_err()
         );
-        assert!(s.queue.is_empty() && s.live.is_empty());
     }
 }

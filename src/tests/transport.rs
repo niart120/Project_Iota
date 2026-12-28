@@ -55,16 +55,26 @@ async fn aborted_server_releases_connections_before_log_collection() {
 }
 
 #[tokio::test]
-async fn dropping_mcp_response_releases_handler_without_cancelling_input() {
+async fn dropping_response_releases_handler_without_cancelling_input() {
+    for mcp in [false, true] {
+        assert_dropped_response(mcp).await;
+    }
+}
+
+async fn assert_dropped_response(mcp: bool) {
     let (mut s, router, input_worker) = fixture();
     connect(&s).await;
-    let request = tokio::spawn(async move {
-        let args = json!({
+    let pending = tokio::spawn(async move {
+        let mut args = json!({
             "start_us":0,
-            "commands":[{"patch":{"press":["A"]},"hold_us":i64::MAX}],
-            "capture_offsets_us":[0,i64::MAX-1]
+            "commands":[{"patch":{"press":["A"]},"hold_us":i64::MAX}]
         });
-        tool(&router, "act_and_observe", args).await
+        if mcp {
+            args["capture_offsets_us"] = json!([0, i64::MAX - 1]);
+            tool(&router, "act_and_observe", args).await
+        } else {
+            request(&router, "POST", "/api/v1/input/act", args.to_string(), 200).await
+        }
     });
     let status = || async { json!(s.input.status().await.unwrap()) };
     tokio::time::timeout(Duration::from_secs(2), async {
@@ -75,16 +85,16 @@ async fn dropping_mcp_response_releases_handler_without_cancelling_input() {
     .await
     .expect("mock press");
 
-    // 応答を待つ側だけを破棄。遠い解除予定まで rmcp のタスクが App を保持しないこと。
-    request.abort();
-    assert!(request.await.unwrap_err().is_cancelled());
+    // 応答を待つ側だけを破棄。遠い解除予定までハンドラーが App を保持しないこと。
+    pending.abort();
+    assert!(pending.await.unwrap_err().is_cancelled());
     tokio::time::timeout(Duration::from_secs(2), async {
         while Arc::get_mut(&mut s).is_none() {
             tokio::task::yield_now().await;
         }
     })
     .await
-    .expect("MCP handler still owns the application");
+    .expect("handler still owns the application");
     let state = json!(s.input.status().await.unwrap());
     assert_eq!(state["state"]["buttons"], json!(["A"]));
     assert_eq!(state["pending_commands"], 1);
@@ -218,7 +228,7 @@ async fn problem_identifies_the_class_and_the_bad_argument() {
 }
 
 #[tokio::test]
-async fn routing_and_rejections() {
+async fn routing_and_malformed_requests() {
     let (_, r, input_worker) = fixture();
     for (path, body) in [
         ("clock", "null"),
@@ -226,11 +236,12 @@ async fn routing_and_rejections() {
         ("clock", "{"),
         ("clock", "{\"extra\":1}"),
         ("clock?foo", "{}"),
-        ("input/poll", r#"{"request_id":1,"wait_us":null}"#),
-        ("input/act", r#"{"capture_offsets_us":[],"commands":[]}"#),
-        ("video/observe", r#"{"max_width":0}"#),
+        ("input/poll", r#"{"request_id":1}"#),
+        (
+            "input/act",
+            r#"{"capture_offsets_us":[],"commands":[{"replace":{}}]}"#,
+        ),
         ("video/observe", r#"{"unknown":true}"#),
-        ("video/observe", r#"{"format":"png","max_height":null}"#),
     ] {
         assert_eq!(
             request(&r, "POST", &format!("/api/v1/{path}"), body, 400).await["code"],
@@ -253,50 +264,6 @@ async fn routing_and_rejections() {
         assert_eq!(err["code"], "invalid_argument");
         assert_eq!(err["pointer"], "/generation");
     }
-    for operation in ["poll", "cancel"] {
-        let empty = json!({"request_id":""});
-        let err = request(
-            &r,
-            "POST",
-            &format!("/api/v1/input/{operation}"),
-            empty.to_string(),
-            400,
-        )
-        .await;
-        assert_eq!(err["code"], "invalid_argument");
-        assert_eq!(err["pointer"], "/request_id");
-        let mcp = tool(&r, operation, empty).await;
-        assert_eq!(mcp["isError"], true);
-        assert_eq!(
-            serde_json::from_str::<Value>(mcp["content"][0]["text"].as_str().unwrap()).unwrap(),
-            err
-        );
-        request(
-            &r,
-            "POST",
-            &format!("/api/v1/input/{operation}"),
-            r#"{"id":"legacy"}"#,
-            400,
-        )
-        .await;
-        let payload = json!({"request_id":"unknown"});
-        let http = request(
-            &r,
-            "POST",
-            &format!("/api/v1/input/{operation}"),
-            payload.to_string(),
-            404,
-        )
-        .await;
-        assert_eq!(http["code"], "request_not_found");
-        let mcp = tool(&r, operation, payload).await;
-        assert_eq!(mcp["isError"], true);
-        assert_eq!(
-            serde_json::from_str::<Value>(mcp["content"][0]["text"].as_str().unwrap()).unwrap(),
-            http
-        );
-    }
-    request(&r, "POST", "/api/v1/clock", " ".repeat((4 << 20) + 1), 413).await;
     request(&r, "HEAD", "/api/v1/video/stream", "", 405).await;
     request(&r, "GET", "/mcp", "", 405).await;
     request(
@@ -308,6 +275,31 @@ async fn routing_and_rejections() {
     )
     .await;
     request(&r, "GET", "/api/v1/missing", "", 404).await;
+    request(&r, "POST", "/api/v1/audio/observe", "{}", 404).await;
+    request(&r, "POST", "/mcp/other", "{}", 404).await;
+    input_worker.begin_shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn poll_and_cancel_distinguish_empty_and_unknown_ids() {
+    let (_, r, input_worker) = fixture();
+    for operation in ["poll", "cancel"] {
+        let path = format!("/api/v1/input/{operation}");
+        for (id, status, code) in [
+            ("", 400, "invalid_argument"),
+            ("unknown", 404, "request_not_found"),
+        ] {
+            let args = json!({"request_id":id});
+            let http = request(&r, "POST", &path, args.to_string(), status).await;
+            assert_eq!(http["code"], code);
+            if id.is_empty() {
+                assert_eq!(http["pointer"], "/request_id");
+            }
+            let mcp = tool(&r, operation, args).await;
+            assert_eq!(mcp_problem(&mcp), http);
+        }
+        request(&r, "POST", &path, r#"{"id":"legacy"}"#, 400).await;
+    }
     input_worker.begin_shutdown().await.unwrap();
 }
 
@@ -320,10 +312,10 @@ async fn separate_body_limits_accept_exactly_four_mib() {
     ] {
         let mut body = json.as_bytes().to_vec();
         body.resize(4 << 20, b' ');
-        request(&r, "POST", path, body, 200).await;
+        request(&r, "POST", path, body.clone(), 200).await;
+        body.push(b' ');
+        request(&r, "POST", path, body, 413).await;
     }
-    request(&r, "POST", "/api/v1/audio/observe", "{}", 404).await;
-    request(&r, "POST", "/mcp/other", "{}", 404).await;
     input_worker.begin_shutdown().await.unwrap();
 }
 
@@ -332,9 +324,8 @@ async fn common_layers_cover_rejections_and_log_once_per_request() {
     use std::fs;
     let c = Config::default();
     let mut settings = c.log.clone();
-    let root = std::env::temp_dir().join(format!("iota-access-{}-{}", std::process::id(), now()));
-    fs::create_dir(&root).unwrap();
-    settings.path = root.clone();
+    let root = tempfile::tempdir().unwrap();
+    settings.path = root.path().to_owned();
     settings.level = crate::log::Level::Off;
     settings.access = true;
     let (log, worker) = Log::start(settings);
@@ -386,9 +377,8 @@ async fn common_layers_cover_rejections_and_log_once_per_request() {
     input_worker.begin_shutdown().await.unwrap();
     drop((r, s));
     crate::log::finish(worker).await.unwrap();
-    let dir = fs::read_dir(&root).unwrap().next().unwrap().unwrap().path();
+    let dir = crate::tests::run_dir(&root);
     let lines = fs::read_to_string(dir.join("access.jsonl")).unwrap();
-    fs::remove_dir_all(&root).unwrap();
     assert_eq!(lines.lines().count(), expected.len());
     for (line, (path, status)) in lines.lines().zip(expected) {
         let record: Value = serde_json::from_str(line).unwrap();

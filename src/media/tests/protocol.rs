@@ -2,29 +2,29 @@
 use super::*;
 use crate::{
     Config, api, server,
-    tests::{request, response, tool},
+    tests::{mcp_problem, request, response, tool},
 };
 use axum::{Router, body::BodyDataStream};
+use base64::{Engine, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
 use std::fs;
 
 async fn disconnect_error(r: &Router, mcp: bool) -> Value {
     if mcp {
         let reply = tool(r, "disconnect_device", json!({"kind":"video"})).await;
-        assert_eq!(reply["isError"], true, "{reply}");
-        serde_json::from_str(reply["content"][0]["text"].as_str().unwrap()).unwrap()
+        mcp_problem(&reply)
     } else {
         request(r, "POST", "/api/v1/video/disconnect", "{}", 503).await
     }
 }
 
-fn check_rgb(png_bytes: &[u8], expected: &[u8]) {
+fn check_rgb(png_bytes: &[u8], size: (u32, u32), expected: &[u8]) {
     let mut reader = png::Decoder::new(std::io::Cursor::new(png_bytes))
         .read_info()
         .unwrap();
     let mut pixels = vec![0; expected.len()];
     let info = reader.next_frame(&mut pixels).unwrap();
-    assert_eq!((info.width, info.height), (3, 2));
+    assert_eq!((info.width, info.height), size);
     assert_eq!(info.color_type, png::ColorType::Rgb);
     assert_eq!(info.bit_depth, png::BitDepth::Eight);
     assert_eq!(pixels, expected);
@@ -32,11 +32,9 @@ fn check_rgb(png_bytes: &[u8], expected: &[u8]) {
 
 #[tokio::test]
 async fn raw_png_mcp_and_recordings_preserve_pixels_and_capture_identity() {
-    use base64::{Engine, engine::general_purpose::STANDARD};
-
-    let root = log_root();
+    let root = tempfile::tempdir().unwrap();
     let mut config = Config::default();
-    config.log.path = root.clone();
+    config.log.path = root.path().to_owned();
     config.log.images = true;
     config.log.observation = true;
     let (log, writer) = Log::start(config.log.clone());
@@ -76,13 +74,13 @@ async fn raw_png_mcp_and_recordings_preserve_pixels_and_capture_identity() {
         returned.push(axum::body::to_bytes(reply.into_body(), 4096).await.unwrap());
     }
     assert_eq!(&returned[0][..], &bgr);
-    check_rgb(&returned[1], &rgb);
+    check_rgb(&returned[1], (3, 2), &rgb);
 
     let reply = tool(&router, "observe", json!({"max_width":3})).await;
     let mcp = &reply["content"][0];
     assert_eq!(mcp["mimeType"], "image/png");
     let png = STANDARD.decode(mcp["data"].as_str().unwrap()).unwrap();
-    check_rgb(&png, &rgb);
+    check_rgb(&png, (3, 2), &rgb);
     let meta = &reply["_meta"]["captures"][0]["image"];
     assert_eq!(meta["at_us"], 123);
     assert_eq!(meta["generation"], generation);
@@ -94,7 +92,7 @@ async fn raw_png_mcp_and_recordings_preserve_pixels_and_capture_identity() {
     drop((router, app));
     crate::log::finish(writer).await.unwrap();
 
-    let dir = fs::read_dir(&root).unwrap().next().unwrap().unwrap().path();
+    let dir = crate::tests::run_dir(&root);
     let observations: Vec<Value> = fs::read_to_string(dir.join("events.jsonl"))
         .unwrap()
         .lines()
@@ -109,7 +107,7 @@ async fn raw_png_mcp_and_recordings_preserve_pixels_and_capture_identity() {
         assert_eq!(event["width"], 3);
         assert_eq!(event["height"], 2);
         let saved = fs::read(dir.join(event["image"].as_str().unwrap())).unwrap();
-        check_rgb(&saved, &rgb);
+        check_rgb(&saved, (3, 2), &rgb);
         if i == 1 {
             assert_eq!(saved, returned[1]);
         }
@@ -117,7 +115,46 @@ async fn raw_png_mcp_and_recordings_preserve_pixels_and_capture_identity() {
             assert_eq!(saved, png);
         }
     }
-    fs::remove_dir_all(root).unwrap();
+}
+
+#[tokio::test]
+async fn mcp_poll_uses_the_latest_frame_even_for_a_completed_request() {
+    let (app, r, input_worker) = crate::tests::fixture();
+    app.input.connect(crate::input::Target::Mock).await.unwrap();
+    let (session, worker) = reserve(&app.media, Kind::Video, "mock");
+    session.track.open(Format::Video {
+        width: 2,
+        height: 1,
+        fps: 60.0,
+    });
+    session.track.push(123, Bytes::from_static(b"123456"));
+    let receipt = tool(&r, "dispatch", json!({"commands":[{"replace":{}}]})).await;
+    let id = &receipt["structuredContent"]["request_id"];
+    let first = tool(&r, "poll", json!({"request_id":id,"wait_us":1000000})).await;
+    let report = &first["structuredContent"]["input"];
+    assert_eq!(report["status"], "completed", "{first}");
+    assert_eq!(report["request_id"], *id);
+    let before = &first["_meta"]["captures"][0]["image"];
+    assert_eq!(before["at_us"], 123);
+
+    session.track.push(456, Bytes::from_static(b"abcdef"));
+    let second = tool(&r, "poll", json!({"request_id":id})).await;
+    assert_eq!(second["structuredContent"]["input"], *report);
+    let after = &second["_meta"]["captures"][0]["image"];
+    assert_eq!(after["at_us"], 456);
+    assert_ne!(before["observation_id"], after["observation_id"]);
+    for (reply, rgb) in [(&first, b"321654"), (&second, b"cbafed")] {
+        let image = reply["content"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|item| item["type"] == "image")
+            .unwrap();
+        let png = STANDARD.decode(image["data"].as_str().unwrap()).unwrap();
+        check_rgb(&png, (2, 1), rgb);
+    }
+    worker.unwrap().finish(&app.media, Ok(()));
+    input_worker.begin_shutdown().await.unwrap();
 }
 
 #[tokio::test]
@@ -145,10 +182,7 @@ async fn observe_wait_alone_requires_a_frame_newer_than_the_request() {
         let http = request(&r, "POST", path, args.to_string(), 409).await;
         assert_eq!(http["code"], "frame_not_ready");
         let mcp = tool(&r, "observe", args).await;
-        assert_eq!(mcp["isError"], true);
-        let problem: Value =
-            serde_json::from_str(mcp["content"][0]["text"].as_str().unwrap()).unwrap();
-        assert_eq!(problem, http);
+        assert_eq!(mcp_problem(&mcp), http);
     }
 
     // 待機開始後に新しいフレームだけを供給する。実際の取得周期には依存しない。
@@ -161,6 +195,13 @@ async fn observe_wait_alone_requires_a_frame_newer_than_the_request() {
     input_worker.begin_shutdown().await.unwrap();
 }
 
+fn assert_failed(status: &Value, device: &str, error: &str) {
+    assert_eq!(status["status"], "failed");
+    assert_eq!(status["device"], device);
+    assert_eq!(status["error"], error);
+    assert_eq!(status.get("format"), Some(&Value::Null));
+}
+
 async fn video_status(r: &Router) -> Value {
     let http = request(r, "POST", "/api/v1/video/status", "{}", 200).await;
     let mcp = tool(r, "status", json!({})).await;
@@ -168,14 +209,8 @@ async fn video_status(r: &Router) -> Value {
     http
 }
 
-fn log_root() -> std::path::PathBuf {
-    let root = std::env::temp_dir().join(format!("iota-release-{}-{}", std::process::id(), now()));
-    fs::create_dir(&root).unwrap();
-    root
-}
-
-fn read_logs(root: std::path::PathBuf) -> (Vec<Value>, Vec<Value>) {
-    let dir = fs::read_dir(&root).unwrap().next().unwrap().unwrap().path();
+fn read_logs(root: &tempfile::TempDir) -> (Vec<Value>, Vec<Value>) {
+    let dir = crate::tests::run_dir(root);
     assert!(dir.join(".finished").is_file());
     let rows = |file| {
         fs::read_to_string(dir.join(file))
@@ -190,15 +225,14 @@ fn read_logs(root: std::path::PathBuf) -> (Vec<Value>, Vec<Value>) {
     } else {
         vec![]
     };
-    fs::remove_dir_all(root).unwrap();
     (diagnostics, access)
 }
 
 #[tokio::test]
 async fn connection_is_logged_once_even_when_the_waiter_leaves_before_open() {
-    let root = log_root();
+    let root = tempfile::tempdir().unwrap();
     let (log, writer) = Log::start(crate::config::Settings {
-        path: root.clone(),
+        path: root.path().to_owned(),
         ..Default::default()
     });
     let media = Media::new(64, 48, 60, 5_000_000, 500_000, log);
@@ -218,7 +252,7 @@ async fn connection_is_logged_once_even_when_the_waiter_leaves_before_open() {
     worker.unwrap().finish(&media, Ok(()));
     drop((session, media));
     crate::log::finish(writer).await.unwrap();
-    let (rows, _) = read_logs(root);
+    let (rows, _) = read_logs(&root);
     let messages: Vec<_> = rows
         .iter()
         .map(|row| row["message"].as_str().unwrap())
@@ -364,12 +398,12 @@ async fn configured_second_device_can_open_after_first_failure() {
 #[tokio::test]
 async fn startup_records_a_shared_source_failure_once_and_keeps_preflight_failures() {
     for during_release in [false, true] {
-        let root = log_root();
+        let root = tempfile::tempdir().unwrap();
         let mut config = Config {
             audio: Some(PONKAN.into()),
             ..Config::default()
         };
-        config.log.path = root.clone();
+        config.log.path = root.path().to_owned();
         let (log, writer) = Log::start(config.log.clone());
         let (app, input_worker) = server(config, log);
         // 映像側に試験用の取得元を先に置く。音声はこれに合流し、実機を開かない。
@@ -394,7 +428,7 @@ async fn startup_records_a_shared_source_failure_once_and_keeps_preflight_failur
         app.media.shutdown_all().await.unwrap();
         drop(app);
         crate::log::finish(writer).await.unwrap();
-        let (lines, _) = read_logs(root);
+        let (lines, _) = read_logs(&root);
         let errors: Vec<_> = lines.iter().filter(|l| l["level"] == "error").collect();
         assert_eq!(errors.len(), 1, "{lines:?}");
         assert!(errors[0]["message"].as_str().unwrap().contains(&cause));
@@ -403,9 +437,9 @@ async fn startup_records_a_shared_source_failure_once_and_keeps_preflight_failur
 
 #[tokio::test]
 async fn shutdown_logs_only_successful_disconnects_and_identifies_the_failed_source() {
-    let root = log_root();
+    let root = tempfile::tempdir().unwrap();
     let (log, writer) = Log::start(crate::config::Settings {
-        path: root.clone(),
+        path: root.path().to_owned(),
         ..Default::default()
     });
     let media = Media::new(32, 24, 60, 5_000_000, 500_000, log);
@@ -418,7 +452,7 @@ async fn shutdown_logs_only_successful_disconnects_and_identifies_the_failed_sou
     assert!(shutdown.await.is_err());
     drop(media);
     writer.join().unwrap();
-    let (lines, _) = read_logs(root);
+    let (lines, _) = read_logs(&root);
     let disconnected: Vec<_> = lines
         .iter()
         .filter(|l| l["level"] == "info")
@@ -437,14 +471,14 @@ async fn shutdown_logs_only_successful_disconnects_and_identifies_the_failed_sou
 
 #[tokio::test]
 async fn worker_failure_matches_both_protocols_status_and_diagnostics() {
-    let root = log_root();
+    let root = tempfile::tempdir().unwrap();
     let mut config = Config {
         video: Some("mock".into()),
         mock_width: 32,
         mock_height: 24,
         ..Config::default()
     };
-    config.log.path = root.clone();
+    config.log.path = root.path().to_owned();
     config.log.access = true;
     let (log, writer) = Log::start(config.log.clone());
     let (app, input_worker) = server(config, log);
@@ -471,10 +505,7 @@ async fn worker_failure_matches_both_protocols_status_and_diagnostics() {
         assert_eq!(problem["code"], "device_error");
         assert_eq!(problem["detail"], FAULT);
         errors.push(problem);
-        assert_eq!(
-            video_status(&r).await,
-            json!({"status":"failed","device":"mock","error":FAULT,"format":null})
-        );
+        assert_failed(&video_status(&r).await, "mock", FAULT);
 
         // 新たな世代は実際の mock スレッドで開始。以前の識別子は無効。
         let reply = tool(
@@ -507,7 +538,7 @@ async fn worker_failure_matches_both_protocols_status_and_diagnostics() {
     app.media.shutdown_all().await.unwrap();
     drop((app, r));
     crate::log::finish(writer).await.unwrap();
-    let (diagnostics, access) = read_logs(root);
+    let (diagnostics, access) = read_logs(&root);
     assert_eq!(
         diagnostics
             .iter()
@@ -579,10 +610,10 @@ async fn release_timeout_survives_late_completion_and_blocks_reopen() {
     assert_eq!(video_status(&r).await, status);
     let reply = tool(&r, "disconnect_device", json!({"kind":"video"})).await;
     let mut cleared = video_status(&r).await;
-    assert_eq!(
-        cleared,
-        json!({"status":"disconnected","device":null,"format":null,"error":null})
-    );
+    assert_eq!(cleared["status"], "disconnected");
+    for key in ["device", "format", "error"] {
+        assert_eq!(cleared.get(key), Some(&Value::Null), "{key}");
+    }
     cleared["kind"] = json!("video");
     assert_eq!(reply["structuredContent"], cleared);
     input_worker.begin_shutdown().await.unwrap();
@@ -631,7 +662,12 @@ async fn stalled_reader_loses_only_its_stream_while_input_and_video_continue() {
         limit: Duration::from_millis(150),
         abort_io: tokio_util::sync::CancellationToken::new(),
     };
-    let http = tokio::spawn(axum::serve(local, router.clone()).into_future());
+    let drain = tokio_util::sync::CancellationToken::new();
+    let mut http = tokio::spawn(
+        axum::serve(local, router.clone())
+            .with_graceful_shutdown(drain.clone().cancelled_owned())
+            .into_future(),
+    );
     let peer = TcpSocket::new_v4().unwrap();
     peer.set_recv_buffer_size(4096).unwrap();
     let mut peer = peer.connect(addr).await.unwrap();
@@ -656,10 +692,16 @@ async fn stalled_reader_loses_only_its_stream_while_input_and_video_continue() {
         assert_eq!(report["sent"], 1);
         // 1 枚だけでは送信バッファに収まる場合がある。別の購読者は読み続ける。
         let mut frames = tokio::time::interval(Duration::from_millis(16));
-        while video.track.changed.receiver_count() > 1 {
-            frames.tick().await;
-            video.track.push(now(), frame.clone());
-            assert_eq!(chunk(&mut other).unwrap(), frame);
+        // 新規受付だけ終了し、唯一の TCP 接続の解放をサーバーの完了で確認する。
+        drain.cancel();
+        loop {
+            tokio::select! {
+                result = &mut http => break result.unwrap().unwrap(),
+                _ = frames.tick() => {
+                    video.track.push(now(), frame.clone());
+                    assert_eq!(chunk(&mut other).unwrap(), frame);
+                }
+            }
         }
         assert_eq!(video_status(&router).await["status"], "connected");
         video.track.push(now(), frame.clone());
@@ -667,8 +709,6 @@ async fn stalled_reader_loses_only_its_stream_while_input_and_video_continue() {
     })
     .await
     .expect("停滞した接続が解放されないか、他の操作が停止した");
-    http.abort();
-    let _ = http.await;
     worker.unwrap().finish(&app.media, Ok(()));
     input.begin_shutdown().await.unwrap();
 }
@@ -743,9 +783,7 @@ async fn shared_source_timeout_then_failure_preserves_input_and_ends_only_affect
         after["format"]["generation"]
     );
     let stale = tool(&r, "observe", json!({})).await;
-    assert_eq!(stale["isError"], true);
-    let problem: Value =
-        serde_json::from_str(stale["content"][0]["text"].as_str().unwrap()).unwrap();
+    let problem = mcp_problem(&stale);
     assert_eq!(problem["code"], "no_frame");
     let mut reopened = stream(&r, "video").await;
     let new_pixels = Bytes::from(vec![1; pixels.len()]);
@@ -757,10 +795,7 @@ async fn shared_source_timeout_then_failure_preserves_input_and_ends_only_affect
     let state = tool(&r, "status", json!({})).await;
     let state = &state["structuredContent"];
     for kind in ["video", "audio"] {
-        assert_eq!(
-            state[kind],
-            json!({"status":"failed","device":PONKAN,"error":"USB failure","format":null})
-        );
+        assert_failed(&state[kind], PONKAN, "USB failure");
     }
     assert_eq!(state["input"]["state"]["buttons"], json!(["A"]));
     assert_eq!(state["input"]["pending_commands"], 1);

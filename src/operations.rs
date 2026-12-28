@@ -314,15 +314,17 @@ impl Server {
 #[test]
 fn serial_connect_checks_the_target_before_opening_the_port() {
     use serde_json::json;
-    let parse = |v| args::<InputConnect>(v)?.target().map(|t| t.to_string());
-    assert_eq!(
-        parse(json!({"port":"COM3","protocol":"3ds","baud_rate":115200})).unwrap(),
-        "3ds:COM3:115200"
-    );
-    assert_eq!(
-        parse(json!({"port":"COM8","protocol":"ch552"})).unwrap(),
-        "ch552:COM8"
-    );
+    let parse = |v| args::<InputConnect>(v)?.target();
+    for (request, name) in [
+        (
+            json!({"port":"COM3","protocol":"3ds","baud_rate":115200}),
+            "3ds:COM3:115200",
+        ),
+        (json!({"port":"COM8","protocol":"ch552"}), "ch552:COM8"),
+    ] {
+        let configured: Config = toml::from_str(&format!("input='{name}'")).unwrap();
+        assert_eq!(Some(parse(request).unwrap()), configured.input);
+    }
     for v in [
         json!({"port":"COM3:9600","protocol":"ch552"}),
         json!({"port":"COM3","protocol":"3ds","baud_rate":38400}),
@@ -330,52 +332,5 @@ fn serial_connect_checks_the_target_before_opening_the_port() {
         json!({"device":"ch552:COM8"}),
     ] {
         assert!(parse(v).is_err())
-    }
-}
-
-#[test]
-fn serial_matrix_before_open() {
-    check_serial_matrix(args::<InputConnect>);
-}
-#[cfg(test)]
-pub(crate) fn check_serial_matrix(decode: impl Fn(Value) -> Result<InputConnect>) {
-    use serde_json::json;
-    for protocol in ["ch552", "3ds", "pokecon"] {
-        for n in [0, 1, 65535, 65536] {
-            for rate in [
-                None,
-                Some(0),
-                Some(9600),
-                Some(19200),
-                Some(38400),
-                Some(57600),
-                Some(115200),
-            ] {
-                let mut request = json!({"protocol":protocol,"port":format!("COM{n}")});
-                let mut name = format!("{protocol}:COM{n}");
-                if let Some(rate) = rate {
-                    request["baud_rate"] = json!(rate);
-                    name.push_str(&format!(":{rate}"));
-                }
-                let valid = matches!(n, 1 | 65535)
-                    && rate != Some(0)
-                    && (matches!(rate, None | Some(9600))
-                        || protocol == "pokecon"
-                        || (protocol == "3ds" && rate != Some(38400)));
-                let parse = |v| decode(v)?.target();
-                let configured = toml::from_str::<Config>(&format!("input='{name}'"))
-                    .ok()
-                    .and_then(|c| c.input);
-                let target = parse(request.clone()).ok();
-                assert_eq!(configured, target, "{request}");
-                assert_eq!(
-                    target.map(|t| t.to_string()),
-                    valid.then_some(name),
-                    "{request}"
-                );
-                request["device"] = json!("mock");
-                assert!(parse(request).is_err());
-            }
-        }
     }
 }

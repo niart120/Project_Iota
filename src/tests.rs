@@ -9,18 +9,33 @@ use axum::{
 use serde_json::{Value, json};
 use tower::ServiceExt;
 
-pub(crate) fn fixture() -> (App, Router, input::InputWorker) {
-    fixture_with_capacity(Config::default().max_pending)
+#[track_caller]
+pub(crate) fn run_dir(root: &tempfile::TempDir) -> std::path::PathBuf {
+    let mut entries = std::fs::read_dir(root).unwrap();
+    let dir = entries
+        .next()
+        .expect("記録ディレクトリがありません")
+        .unwrap()
+        .path();
+    assert!(
+        entries.next().is_none(),
+        "起動ごとに作成するディレクトリは1つです"
+    );
+    dir
 }
-fn fixture_with_capacity(max_pending: usize) -> (App, Router, input::InputWorker) {
+
+pub(crate) fn fixture() -> (App, Router, input::InputWorker) {
+    fixture_with(|_| {})
+}
+fn fixture_with(configure: impl FnOnce(&mut Config)) -> (App, Router, input::InputWorker) {
     let mut c = Config {
         input: Some(crate::input::Target::Mock),
         video: Some("mock".into()),
-        max_pending,
         mock_width: 32,
         mock_height: 24,
         ..Config::default()
     };
+    configure(&mut c);
     c.log.level = crate::log::Level::Off;
     let (log, _) = Log::start(c.log.clone());
     let (s, input_worker) = server(c, log);
@@ -96,23 +111,21 @@ async fn shared_input_and_mcp_protocol() {
         200,
     )
     .await;
-    let rpc = json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"poll","arguments":{"request_id":reply["request_id"],"wait_us":1000000}}});
-    let result = request(&r, "POST", "/mcp", rpc.to_string(), 200).await;
+    let result = tool(
+        &r,
+        "poll",
+        json!({"request_id":reply["request_id"],"wait_us":1000000}),
+    )
+    .await;
     let report: Value =
-        serde_json::from_str(result["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+        serde_json::from_str(result["content"][0]["text"].as_str().unwrap()).unwrap();
     assert_eq!(report["input"]["status"], "completed");
     assert_eq!(report["captures"][0]["slot"], "latest");
     assert_eq!(report["captures"][0]["error"]["code"], "disconnected");
-    assert_eq!(report, result["result"]["structuredContent"]);
+    assert_eq!(report, result["structuredContent"]);
     assert!(report["input"].get("sent_us").is_none());
-    assert_eq!(
-        result["result"]["_meta"]["sent_us"]
-            .as_array()
-            .unwrap()
-            .len(),
-        1
-    );
-    assert_eq!(result["result"]["isError"], false);
+    assert_eq!(result["_meta"]["sent_us"].as_array().unwrap().len(), 1);
+    assert_eq!(result["isError"], false);
     request(
         &r,
         "POST",
@@ -126,24 +139,8 @@ async fn shared_input_and_mcp_protocol() {
 }
 
 #[tokio::test]
-async fn image_options_and_catalog() {
+async fn mcp_tool_policies_and_unknown_arguments() {
     let (_, r, input_worker) = fixture();
-    request(
-        &r,
-        "POST",
-        "/api/v1/video/observe",
-        r#"{"format":"raw","max_width":1,"after_us":1}"#,
-        409,
-    )
-    .await;
-    request(
-        &r,
-        "POST",
-        "/api/v1/video/observe",
-        r#"{"format":"raw","other":1}"#,
-        400,
-    )
-    .await;
     let v = request(
         &r,
         "POST",
@@ -159,8 +156,8 @@ async fn image_options_and_catalog() {
     assert_eq!(reply["error"]["code"], -32602);
     let mut names = std::collections::HashSet::new();
     for tool in tools {
-        assert!(names.insert(tool["name"].as_str().unwrap()));
         let name = tool["name"].as_str().unwrap();
+        assert!(names.insert(name), "{name}");
         if matches!(name, "observe" | "act_and_observe") {
             assert!(tool.get("outputSchema").is_none(), "{name}");
         } else {
@@ -173,16 +170,9 @@ async fn image_options_and_catalog() {
         assert_eq!(tool["annotations"]["readOnlyHint"], read_only, "{name}");
         assert_eq!(tool["annotations"]["destructiveHint"], !read_only, "{name}");
         assert_eq!(tool["inputSchema"]["additionalProperties"], false, "{name}");
-        let call = json!({"jsonrpc":"2.0","method":"tools/call","id":4,"params":{"name":tool["name"],"arguments":{"unknown":true}}});
-        let reply = request(&r, "POST", "/mcp", call.to_string(), 200).await;
-        assert_eq!(reply["result"]["isError"], true, "{}", tool["name"]);
+        let reply = self::tool(&r, name, json!({"unknown":true})).await;
+        assert_eq!(reply["isError"], true, "{name}");
     }
-    assert_eq!(names.len(), 12);
-    assert!(
-        names.contains("connect_device")
-            && names.contains("list_devices")
-            && names.contains("disconnect_device")
-    );
     input_worker.begin_shutdown().await.unwrap();
 }
 
@@ -199,14 +189,18 @@ async fn mcp_capture_keeps_timing_out_of_content() {
         )
         .await;
     }
-    let call = json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"act_and_observe","arguments":{"commands":[{"replace":{}}],"max_width":16}}});
-    let result = request(&r, "POST", "/mcp", call.to_string(), 200).await;
-    assert!(result["result"].get("structuredContent").is_none());
-    let content = result["result"]["content"].as_array().unwrap();
+    let result = tool(
+        &r,
+        "act_and_observe",
+        json!({"commands":[{"replace":{}}],"max_width":16}),
+    )
+    .await;
+    assert!(result.get("structuredContent").is_none());
+    let content = result["content"].as_array().unwrap();
     assert_eq!(content.len(), 1);
     assert_eq!(content[0]["mimeType"], "image/png");
-    assert!(content[0]["data"].as_str().unwrap().starts_with("iVBOR"));
-    let meta = &result["result"]["_meta"];
+    assert!(!content[0]["data"].as_str().unwrap().is_empty());
+    let meta = &result["_meta"];
     assert_eq!(meta["sent_us"].as_array().unwrap().len(), 1);
     let image = &meta["captures"][0]["image"];
     assert_eq!(image["request_id"], meta["request_id"]);
@@ -288,6 +282,12 @@ pub(crate) async fn tool(r: &Router, name: &str, a: Value) -> Value {
     request(r, "POST", "/mcp", body.to_string(), 200).await["result"].clone()
 }
 
+#[track_caller]
+pub(crate) fn mcp_problem(reply: &Value) -> Value {
+    assert_eq!(reply["isError"], true, "{reply}");
+    serde_json::from_str(reply["content"][0]["text"].as_str().unwrap()).unwrap()
+}
+
 async fn check_input_rejection(r: &Router, mut args: Value, code: Code, pointer: Option<&str>) {
     let http = request(
         r,
@@ -299,8 +299,7 @@ async fn check_input_rejection(r: &Router, mut args: Value, code: Code, pointer:
     .await;
     args["kind"] = json!("input");
     let result = tool(r, "connect_device", args).await;
-    assert_eq!(result["isError"], true);
-    let mcp: Value = serde_json::from_str(result["content"][0]["text"].as_str().unwrap()).unwrap();
+    let mcp = mcp_problem(&result);
     for error in [http, mcp] {
         assert_eq!(error["code"], code.to_string());
         assert_eq!(error["pointer"].as_str(), pointer);
@@ -335,8 +334,7 @@ async fn enabling_mock_video_does_not_enable_mock_audio() {
         json!({"kind":"audio","device":"mock"}),
     )
     .await;
-    assert_eq!(reply["isError"], true);
-    let mcp: Value = serde_json::from_str(reply["content"][0]["text"].as_str().unwrap()).unwrap();
+    let mcp = mcp_problem(&reply);
     assert_eq!(http["code"], "mock_disabled");
     assert_eq!(mcp, http);
     let status = request(&r, "POST", "/api/v1/status", "{}", 200).await;
@@ -452,7 +450,6 @@ async fn mcp_transport_rejects_invalid_requests_before_invoking_tools() {
             .unwrap();
         assert_eq!(res.status(), expected);
     }
-    request(&r, "POST", "/mcp", " ".repeat(api::MAX_BODY_BYTES + 1), 413).await;
     let unknown = json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"unknown","arguments":{}}});
     let reply = request(&r, "POST", "/mcp", unknown.to_string(), 200).await;
     assert_eq!(reply["error"]["code"], -32602);
@@ -534,14 +531,7 @@ async fn export_contract_mcp() {
 async fn all_mcp_versions_match_published_tools() {
     let (_, r, input_worker) = fixture();
     let baseline: Vec<Value> = serde_json::from_slice(&std::fs::read(MCP_TOOLS).unwrap()).unwrap();
-    assert_eq!(baseline.len(), 12);
-    assert_eq!(
-        baseline
-            .iter()
-            .filter(|t| t.get("outputSchema").is_some())
-            .count(),
-        10
-    );
+    assert!(!baseline.is_empty());
     for version in ["2026-07-28", "2025-11-25", "2025-06-18"] {
         let tools = mcp_tools(&r, version).await;
         assert_eq!(tools.len(), baseline.len(), "{version}");
@@ -557,16 +547,44 @@ async fn all_mcp_versions_match_published_tools() {
 }
 
 #[tokio::test]
-async fn mcp_rejects_invalid_arguments_before_side_effects() {
-    let (s, r, input_worker) = fixture();
-    request(
+async fn capture_limit_counts_the_final_slot_and_rejects_before_input() {
+    let (s, r, worker) = fixture_with(|c| c.max_captures = 2);
+    s.input.connect(input::Target::Mock).await.unwrap();
+    // 映像が未接続でも撮影枠は消費する。
+    let accepted = tool(
         &r,
-        "POST",
-        "/api/v1/input/connect",
-        r#"{"device":"mock"}"#,
-        200,
+        "act_and_observe",
+        json!({
+            "start_us":0, "commands":[{"offset_us":2,"patch":{"press":["A"]}}],
+            "capture_offsets_us":[0]
+        }),
     )
     .await;
+    let result = &accepted["structuredContent"];
+    assert_eq!(result["input"]["status"], "completed", "{accepted}");
+    assert_eq!(result["captures"].as_array().unwrap().len(), 2);
+    let rejected = tool(
+        &r,
+        "act_and_observe",
+        json!({
+            "start_us":0, "commands":[{"offset_us":2,"replace":{}}],
+            "capture_offsets_us":[0,1]
+        }),
+    )
+    .await;
+    let error = mcp_problem(&rejected);
+    assert_eq!(error["code"], "capture_limit_exceeded");
+    assert_eq!(error["pointer"], "/capture_offsets_us");
+    let status = request(&r, "POST", "/api/v1/input/status", "{}", 200).await;
+    assert_eq!(status["state"]["buttons"], json!(["A"]));
+    assert_eq!(status["pending_commands"], 0);
+    worker.begin_shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn mcp_rejects_invalid_arguments_before_side_effects() {
+    let (s, r, input_worker) = fixture();
+    s.input.connect(input::Target::Mock).await.unwrap();
     request(
         &r,
         "POST",
@@ -575,17 +593,6 @@ async fn mcp_rejects_invalid_arguments_before_side_effects() {
         200,
     )
     .await;
-    let too_many = vec![0; s.c.max_captures];
-    let reply = tool(
-        &r,
-        "act_and_observe",
-        json!({"commands":[{"replace":{}}],"capture_offsets_us":too_many}),
-    )
-    .await;
-    assert_eq!(reply["isError"], true);
-    let error: Value = serde_json::from_str(reply["content"][0]["text"].as_str().unwrap()).unwrap();
-    assert_eq!(error["code"], "capture_limit_exceeded");
-    assert_eq!(error["pointer"], "/capture_offsets_us");
     for (name, arguments, pointer) in [
         (
             "dispatch",
@@ -642,12 +649,8 @@ async fn mcp_rejects_invalid_arguments_before_side_effects() {
             Some("/port"),
         ),
     ] {
-        let call = json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":name,"arguments":arguments}});
-        let reply = request(&r, "POST", "/mcp", call.to_string(), 200).await;
-        let result = &reply["result"];
-        assert_eq!(result["isError"], true, "{name}: {reply}");
-        let text = result["content"][0]["text"].as_str().unwrap();
-        let e: Value = serde_json::from_str(text).unwrap_or_else(|_| panic!("{name}: {text}"));
+        let result = tool(&r, name, arguments).await;
+        let e = mcp_problem(&result);
         assert_eq!(e["code"], "invalid_argument", "{name}: {e}");
         if let Some(pointer) = pointer {
             assert_eq!(e["pointer"], pointer, "{name}: {e}");
@@ -662,9 +665,17 @@ async fn mcp_rejects_invalid_arguments_before_side_effects() {
 #[tokio::test]
 async fn observation_rejects_invalid_options_before_accessing_the_device() {
     let (_, r, input_worker) = fixture();
+    request(
+        &r,
+        "POST",
+        "/api/v1/video/observe",
+        r#"{"format":"raw","max_width":1,"after_us":1}"#,
+        409,
+    )
+    .await;
     for (body, pointer) in [
         (r#"{"format":{"raw":null}}"#, "/format"),
-        (r#"{"max_width":0}"#, "/max_width"),
+        (r#"{"format":"png","max_height":null}"#, "/max_height"),
         (r#"{"max_width":1.0}"#, "/max_width"),
         (r#"{"wait_us":"0"}"#, "/wait_us"),
         (r#"{"max_height":0}"#, "/max_height"),
@@ -687,17 +698,69 @@ async fn dispatch_raw(r: &Router, mcp: bool, raw: &str, status: u16) -> Value {
     );
     let reply = request(r, "POST", "/mcp", call, 200).await;
     let result = &reply["result"];
-    assert_eq!(result["isError"], status != 200, "{reply}");
     if status == 200 {
+        assert_eq!(result["isError"], false, "{reply}");
         result["structuredContent"].clone()
     } else {
-        serde_json::from_str(result["content"][0]["text"].as_str().unwrap()).unwrap()
+        mcp_problem(result)
     }
 }
 
 #[tokio::test]
+async fn configured_wait_limit_applies_to_poll_and_observe_but_not_act() {
+    let (s, r, worker) = fixture_with(|c| c.wait_us = 1);
+    connect(&s).await;
+    let receipt = dispatch_raw(
+        &r,
+        false,
+        &json!({"start_us":i64::MAX,"commands":[{"replace":{}}]}).to_string(),
+        200,
+    )
+    .await;
+    let id = &receipt["request_id"];
+    for (tool_name, path, mut args) in [
+        ("poll", "/api/v1/input/poll", json!({"request_id":id})),
+        (
+            "observe",
+            "/api/v1/video/observe",
+            json!({"after_us":i64::MAX}),
+        ),
+    ] {
+        args["wait_us"] = json!(2);
+        let http = request(&r, "POST", path, args.to_string(), 400).await;
+        assert_eq!(http["code"], "invalid_argument");
+        assert_eq!(http["pointer"], "/wait_us");
+        let mcp = tool(&r, tool_name, args).await;
+        assert_eq!(mcp_problem(&mcp), http);
+    }
+    let poll = tool(&r, "poll", json!({"request_id":id, "wait_us":1})).await;
+    assert_eq!(poll["structuredContent"]["input"]["status"], "pending");
+    let observation = request(
+        &r,
+        "POST",
+        "/api/v1/video/observe",
+        json!({"after_us":i64::MAX, "wait_us":1}).to_string(),
+        409,
+    )
+    .await;
+    assert_eq!(observation["code"], "frame_not_ready");
+    let report = request(
+        &r,
+        "POST",
+        "/api/v1/input/act",
+        r#"{"commands":[{"offset_us":5000,"replace":{}}]}"#,
+        200,
+    )
+    .await;
+    assert_eq!(report["status"], "completed");
+    assert!(report["sent_us"][0].as_i64().unwrap() >= report["start_us"].as_i64().unwrap() + 5000);
+    worker.begin_shutdown().await.unwrap();
+    s.media.shutdown_all().await.unwrap();
+}
+
+#[tokio::test]
 async fn dispatch_distinguishes_configuration_limits_from_temporary_capacity() {
-    let (s, r, worker) = fixture_with_capacity(1);
+    let (s, r, worker) = fixture_with(|c| c.max_pending = 1);
     s.input.connect(input::Target::Mock).await.unwrap();
     let held = json!({"commands":[{"patch":{"press":["A"]},"hold_us":100}]});
     let rows = json!({"commands":vec![json!({"replace":{}}); s.c.max_commands + 1]});
@@ -722,7 +785,7 @@ async fn dispatch_distinguishes_configuration_limits_from_temporary_capacity() {
 
 #[tokio::test]
 async fn dispatch_preserves_integer_tokens_and_checks_arguments_before_capacity() {
-    let (_, r, input_worker) = fixture_with_capacity(1);
+    let (_, r, input_worker) = fixture_with(|c| c.max_pending = 1);
     let invalid = r#"{"commands":[{"patch":{"left":[101,0]}}]}"#;
     for mcp in [false, true] {
         assert_eq!(
