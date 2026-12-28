@@ -224,6 +224,10 @@ struct Sample {
     observation_id: u64,
     image_us: i64,
     observe_us: i64,
+    observe_age_us: i64,
+    immediate_us: i64,
+    raw: Capture,
+    png: Capture,
     #[serde(flatten)]
     usage: Usage,
 }
@@ -235,23 +239,13 @@ impl Control<'_> {
             return Err(format!("第 {} 秒の予約周期を逸脱しました", s + 1).into());
         }
         let due_us = at + 200_000;
-        let req: Value = self
-            .http
-            .post(format!("{}/api/v1/input/dispatch", self.base))
-            .json(&json!({"commands":[{"at_us":due_us,"patch":{"press":["A"]},"hold_us":50000}]}))
-            .send()
-            .await?
-            .error_for_status()?
-            .json()
+        let (id, _, accepted) = self
+            .dispatch(json!({"at_us":due_us,"patch":{"press":["A"]},"hold_us":50000}))
             .await?;
-        let margin_us = due_us - now();
-        let id = req["request_id"]
-            .as_str()
-            .filter(|id| !id.is_empty())
-            .ok_or("予約 ID がありません")?;
-        if req["start_us"] != due_us {
+        if accepted != due_us {
             return Err("予約開始時刻が不一致です".into());
         }
+        let margin_us = due_us - now();
         let start = now();
         let observed = verify::successful(
             self.mcp
@@ -271,12 +265,59 @@ impl Control<'_> {
             .content
             .first()
             .and_then(|c| c.as_image())
-            .is_none()
+            .is_none_or(|i| i.mime_type != "image/png")
             || &image["generation"] != self.generation
-            || image_us > end
         {
             return Err("観測画像が不正です".into());
         }
+        let mcp = Capture::new(start, image_us, end)?;
+        let sent_us = self.poll(&id).await?;
+        let (immediate_id, requested, _) = self
+            .dispatch(json!({"patch":{"press":["B"]},"hold_us":50000}))
+            .await?;
+        let [press, _] = self.poll(&immediate_id).await?;
+        if press < requested || immediate_id == id {
+            return Err("即時入力の送信結果が不正です".into());
+        }
+        let raw = self.capture("raw").await?;
+        let png = self.capture("png").await?;
+        Ok(Sample {
+            s,
+            request_id: id,
+            due_us,
+            margin_us,
+            sent_us,
+            delays: [sent_us[0] - due_us, sent_us[1] - due_us - 50_000],
+            observation_id,
+            image_us,
+            observe_us: mcp.response_us,
+            observe_age_us: mcp.age_us,
+            immediate_us: press - requested,
+            raw,
+            png,
+            usage: windows::usage(self.process)?,
+        })
+    }
+
+    async fn dispatch(&self, command: Value) -> Result<(String, i64, i64)> {
+        let request = self
+            .http
+            .post(format!("{}/api/v1/input/dispatch", self.base))
+            .json(&json!({"commands":[command]}));
+        let start = now();
+        let req: Value = request.send().await?.error_for_status()?.json().await?;
+        let id = req["request_id"]
+            .as_str()
+            .filter(|id| !id.is_empty())
+            .ok_or("入力 ID がありません")?;
+        Ok((
+            id.into(),
+            start,
+            req["start_us"].as_i64().ok_or("開始時刻なし")?,
+        ))
+    }
+
+    async fn poll(&self, id: &str) -> Result<[i64; 2]> {
         let report: Value = self
             .http
             .post(format!("{}/api/v1/input/poll", self.base))
@@ -294,19 +335,66 @@ impl Control<'_> {
             || sent_us[0] > sent_us[1]
             || sent_us[1] > now()
         {
-            return Err(format!("予約 {id} の送信結果が不正です: {report}").into());
+            return Err(format!("入力 {id} の送信結果が不正です: {report}").into());
         }
-        Ok(Sample {
-            s,
-            request_id: id.into(),
-            due_us,
-            margin_us,
-            sent_us,
-            delays: [sent_us[0] - due_us, sent_us[1] - due_us - 50_000],
-            observation_id,
-            image_us,
-            observe_us: end - start,
-            usage: windows::usage(self.process)?,
+        Ok(sent_us)
+    }
+
+    async fn capture(&self, format: &str) -> Result<Capture> {
+        let request = self
+            .http
+            .post(format!("{}/api/v1/video/observe", self.base))
+            .json(&json!({"format":format}));
+        let start = now();
+        let response = request.send().await?.error_for_status()?;
+        let headers = response.headers();
+        let frame = headers
+            .get("x-iota-at-us")
+            .ok_or("画像時刻なし")?
+            .to_str()?
+            .parse()?;
+        if headers
+            .get("x-iota-generation")
+            .ok_or("世代なし")?
+            .to_str()?
+            != self.generation
+        {
+            return Err("静止画の世代が不一致です".into());
+        }
+        let bytes = response.bytes().await?;
+        let end = now();
+        if (format == "raw" && bytes.len() != 1920 * 1080 * 3)
+            || (format == "png" && !bytes.starts_with(b"\x89PNG\r\n\x1a\n"))
+        {
+            return Err("HTTP 静止画が不正です".into());
+        }
+        Capture::new(start, frame, end)
+    }
+}
+
+#[derive(serde::Serialize)]
+struct Capture {
+    response_us: i64,
+    age_us: i64,
+}
+
+impl Capture {
+    fn new(start: i64, frame: i64, end: i64) -> Result<Self> {
+        if frame <= 0 || frame > end || start > end {
+            return Err("静止画の計測時刻が不正です".into());
+        }
+        Ok(Self {
+            response_us: end - start,
+            age_us: end - frame,
         })
     }
+}
+
+#[test]
+fn capture_age_is_independent_of_request_duration() {
+    let stale = Capture::new(100, 80, 130).unwrap();
+    assert_eq!((stale.response_us, stale.age_us), (30, 50));
+    let fresh = Capture::new(100, 120, 130).unwrap();
+    assert_eq!((fresh.response_us, fresh.age_us), (30, 10));
+    assert!(Capture::new(100, 131, 130).is_err());
 }

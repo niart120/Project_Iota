@@ -20,6 +20,7 @@ pub struct Window {
     pub last: u64,
     pub missed: u64,
     pub max_gap_us: i64,
+    pub first_read_us: Vec<i64>,
     pub samples: Vec<i64>,
 }
 
@@ -111,11 +112,21 @@ async fn read(
     let mut previous = 0;
     let mut last = None;
     let mut end_s = seconds.min(60);
+    let mut first_read_us = Vec::with_capacity(6100);
     let mut samples = Vec::with_capacity(6100);
     let (mut first, mut missed, mut max_gap_us) = (0, 0, 0);
     loop {
-        reader.read_exact(&mut buf).await?;
-        let received = now();
+        let n = reader.read(&mut buf).await?;
+        let first_read = now();
+        if n == 0 {
+            return Err(io::ErrorKind::UnexpectedEof.into());
+        }
+        let received = if n == size {
+            first_read
+        } else {
+            reader.read_exact(&mut buf[n..]).await?;
+            now()
+        };
         // 後続の接続を待つ間も読み続け、受信済みのデータを溜めない。
         if start == 0 {
             let at = *gate.borrow();
@@ -126,7 +137,7 @@ async fn read(
             previous = at;
         }
         let (seq, stamp) = marker(&buf, stride);
-        if stamp <= 0 || stamp > received || last.is_some_and(|n| seq <= n) {
+        if stamp <= 0 || stamp > first_read || last.is_some_and(|n| seq <= n) {
             return Err(io::Error::other(format!(
                 "信号不正: seq={seq}, last={last:?}, stamp={stamp}, received={received}"
             )));
@@ -140,6 +151,7 @@ async fn read(
         last = Some(seq);
         max_gap_us = max_gap_us.max(received - previous);
         previous = received;
+        first_read_us.push(first_read - stamp);
         samples.push(received - stamp);
         let elapsed_us = received - start;
         if elapsed_us >= i64::from(end_s) * 1_000_000 {
@@ -152,12 +164,14 @@ async fn read(
                 missed,
                 max_gap_us,
                 samples,
+                first_read_us,
             })
             .map_err(|e| io::Error::other(format!("区間記録に失敗: {e}")))?;
             if end_s == seconds {
                 return Ok(());
             }
             end_s = end_s.saturating_add(60).min(seconds);
+            first_read_us = Vec::with_capacity(6100);
             samples = Vec::with_capacity(6100);
             missed = 0;
             max_gap_us = 0;
