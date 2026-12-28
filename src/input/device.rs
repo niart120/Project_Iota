@@ -415,15 +415,102 @@ mod tests {
         );
     }
     #[test]
-    fn advertised_controls_match_the_protocol() {
+    fn advertised_buttons_and_single_button_frames() {
+        // 機器ごとの送信値。0 はそのボタンを持たない機種。
+        let buttons: &[(&str, u16, u16)] = &[
+            ("A", 0x0004, 0x0010),
+            ("B", 0x0002, 0x0020),
+            ("X", 0x0008, 0x0040),
+            ("Y", 0x0001, 0x0080),
+            ("L", 0x0010, 0x0100),
+            ("R", 0x0020, 0x0200),
+            ("ZL", 0x0040, 0x4000),
+            ("ZR", 0x0080, 0x8000),
+            ("HOME", 0x1000, 0x0400),
+            ("MINUS", 0x0100, 0),
+            ("PLUS", 0x0200, 0),
+            ("LS", 0x0400, 0),
+            ("RS", 0x0800, 0),
+            ("CAPTURE", 0x2000, 0),
+            ("START", 0, 0x0800),
+            ("SELECT", 0, 0x1000),
+        ];
         for protocol in [Ch552, PokeCon, ThreeDs, Mock] {
             let caps = protocol.capabilities();
-            for button in SWITCH.iter().chain(THREE_DS) {
-                assert_eq!(caps.buttons.contains(button), protocol.supports(button));
+            let mut expected = Vec::new();
+            for &(name, switch, ds) in buttons {
+                let supported = match protocol {
+                    Ch552 | PokeCon => switch != 0,
+                    ThreeDs => ds != 0,
+                    Mock => true,
+                };
+                assert_eq!(protocol.supports(name), supported, "{protocol:?} {name}");
+                if supported {
+                    expected.push(name);
+                }
             }
+            expected.sort_unstable();
+            assert_eq!(caps.buttons, expected);
             assert_eq!(caps.touch.is_some(), matches!(protocol, ThreeDs | Mock));
             assert!(caps.dpad);
             assert_eq!(caps.sticks, ["left", "right"]);
+        }
+        for &(name, switch, ds) in buttons {
+            let mut s = State::default();
+            s.buttons.insert(name.into());
+            if switch != 0 {
+                assert_eq!(encode(Ch552, &s)[1..3], switch.to_le_bytes(), "{name}");
+                assert_eq!(
+                    encode(PokeCon, &s),
+                    format!("0X{:X} 8 80 80 80 80\r\n", (switch << 2) | 3).as_bytes(),
+                    "{name}"
+                );
+            }
+            if ds != 0 {
+                assert_eq!(encode(ThreeDs, &s)[1..3], ds.to_le_bytes(), "{name}");
+            }
+        }
+    }
+    #[test]
+    fn dpad_frames() {
+        use Dpad::*;
+        for (dpad, hat, ds) in [
+            (Up, 0, 8),
+            (UpRight, 1, 12),
+            (Right, 2, 4),
+            (DownRight, 3, 6),
+            (Down, 4, 2),
+            (DownLeft, 5, 3),
+            (Left, 6, 1),
+            (UpLeft, 7, 9),
+            (Center, 8, 0),
+        ] {
+            let state = State {
+                dpad,
+                ..Default::default()
+            };
+            assert_eq!(encode(Ch552, &state)[3], hat);
+            assert_eq!(
+                encode(PokeCon, &state),
+                format!("0X3 {hat} 80 80 80 80\r\n").as_bytes()
+            );
+            assert_eq!(encode(ThreeDs, &state)[1], ds);
+        }
+    }
+    #[test]
+    fn explicit_baud_rates() {
+        for (protocol, allowed) in [
+            ("ch552", &[9600][..]),
+            ("pokecon", &[9600, 19200, 38400, 57600, 115200]),
+            ("3ds", &[9600, 19200, 57600, 115200]),
+        ] {
+            for rate in [0, 9600, 19200, 38400, 57600, 115200, 230400] {
+                assert_eq!(
+                    Target::serial(protocol, "COM1".into(), Some(rate)).is_ok(),
+                    allowed.contains(&rate),
+                    "{protocol} {rate}"
+                );
+            }
         }
     }
     #[test]
@@ -448,6 +535,7 @@ mod tests {
             "ch552:COM3:115200",
             "3ds:COM2:38400",
             "pokecon:COM0",
+            "ch552:COM65536",
             "3ds:COM+2",
             "mock:COM2",
             "3ds:COM02",

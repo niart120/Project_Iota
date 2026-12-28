@@ -224,14 +224,12 @@ impl Iota {
 }
 
 #[test]
-fn tagged_serial_matrix_before_open() {
-    check_serial_matrix(|mut request| {
-        request["kind"] = json!("input");
-        match args::<Connection>(request)? {
-            Connection::Input(v) => Ok(v),
-            _ => panic!("expected input"),
-        }
-    });
+fn serial_connection_uses_the_input_tag() {
+    let request = json!({"kind":"input","port":"COM3","protocol":"3ds","baud_rate":115200});
+    assert!(matches!(
+        args::<Connection>(request),
+        Ok(Connection::Input(_))
+    ));
     assert!(args::<Connection>(json!({"kind":{"input":null},"device":"mock"})).is_err());
 }
 
