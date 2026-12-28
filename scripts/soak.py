@@ -9,14 +9,13 @@ import multiprocessing as mp
 import os
 import pathlib
 import platform
-import signal
-import socket
 import struct
-import subprocess
 import sys
 import time
 from contextlib import contextmanager
 from datetime import UTC, datetime
+
+from client_runtime import launch, marker, now, post, stop
 
 
 def expected_formats(video, audio):
@@ -30,31 +29,6 @@ def expected_formats(video, audio):
         "channels": 2,
         "sample": "s16le",
     }.items() <= audio.items()
-
-
-def now():
-    return time.perf_counter_ns() // 1000
-
-
-def post(port, op, args=None):
-    with_client = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
-    try:
-        with_client.request(
-            "POST",
-            "/api/v1/" + op if op != "mcp" else "/mcp",
-            json.dumps(args or {}),
-            {
-                "Content-Type": "application/json",
-                "Accept": "application/json, text/event-stream",
-            },
-        )
-        resp = with_client.getresponse()
-        body = resp.read()
-        if resp.status != 200:
-            raise ValueError((resp.status, body[:512]))
-        return json.loads(body)
-    finally:
-        with_client.close()
 
 
 def summary(samples):
@@ -71,12 +45,6 @@ def summary(samples):
         if samples
         else {"n": 0}
     )
-
-
-def marker(kind, buf):
-    stride = 1 if kind == "video" else 2
-    bits = sum((b & 1) << i for i, b in enumerate(buf[: 128 * stride : stride]))
-    return bits % 2**64, bits >> 64
 
 
 def write_window(rows, output, samples, elapsed, first, last, missed, max_gap):
@@ -161,41 +129,6 @@ def usage(proc):
         "private_bytes": metrics[9],
         "cpu_s": (times[2].value + times[3].value) / 1e7,
     }
-
-
-def launch(exe, root, config, *, stderr=None):
-    with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
-        port = sock.getsockname()[1]
-    cfg = root / "config.toml"
-    cfg.write_text(f"port={port}\n" + config)
-    proc = subprocess.Popen(
-        [exe, "--config", cfg],
-        creationflags=subprocess.CREATE_NEW_PROCESS_GROUP,
-        stderr=stderr,
-    )
-    try:
-        for _ in range(100):
-            assert proc.poll() is None
-            try:
-                post(port, "clock")
-                return proc, port
-            except OSError:
-                time.sleep(0.05)
-        raise TimeoutError()
-    except BaseException:
-        if proc.poll() is None:
-            proc.kill()
-        raise
-
-
-def stop(proc):
-    try:
-        proc.send_signal(signal.CTRL_BREAK_EVENT)
-        assert proc.wait(15) == 0
-    finally:
-        if proc.poll() is None:
-            proc.kill()
 
 
 @contextmanager

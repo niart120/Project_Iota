@@ -377,6 +377,139 @@ async fn last_sender_can_still_record_before_the_run_is_finalized() {
     fs::remove_dir_all(root).unwrap();
 }
 
+#[tokio::test]
+async fn recording_failure_is_visible_without_blocking_input() {
+    use crate::tests::request;
+    let root = sandbox("collision");
+    let mut config = crate::Config {
+        input: Some(crate::input::Target::Mock),
+        ..crate::Config::default()
+    };
+    config.log.path = root.join("file");
+    File::create_new(&config.log.path).unwrap();
+    let (log, writer) = Log::start(config.log.clone());
+    let (app, input) = crate::server(config, log);
+    let router = crate::api::router(app.clone());
+    app.input.connect(crate::input::Target::Mock).await.unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(3), async {
+        loop {
+            let status = request(&router, "POST", "/api/v1/status", "{}", 200).await;
+            if status["recording_errors"]["diagnostics"].is_string() {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("記録障害が status に反映されなかった");
+    let reply = request(
+        &router,
+        "POST",
+        "/api/v1/input/act",
+        r#"{"commands":[{"patch":{"press":["A"]}}]}"#,
+        200,
+    )
+    .await;
+    assert_eq!(reply["sent"], 1);
+    input.begin_shutdown().await.unwrap();
+    drop((router, app));
+    finish(writer).await.unwrap();
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[tokio::test]
+async fn shutdown_records_neutral_after_cancelling_held_input() {
+    use crate::tests::request;
+    let root = sandbox("shutdown");
+    let mut config = crate::Config {
+        input: Some(crate::input::Target::Mock),
+        ..crate::Config::default()
+    };
+    config.log.path = root.clone();
+    config.log.execution = true;
+    let (log, writer) = Log::start(config.log.clone());
+    let (app, input) = crate::server(config, log);
+    app.input.connect(crate::input::Target::Mock).await.unwrap();
+    let router = crate::api::router(app.clone());
+    let pending = tokio::spawn(async move {
+        request(
+            &router,
+            "POST",
+            "/api/v1/input/act",
+            r#"{"commands":[{"patch":{"press":["A"]},"hold_us":60000000}]}"#,
+            200,
+        )
+        .await
+    });
+    tokio::time::timeout(std::time::Duration::from_secs(3), async {
+        while serde_json::json!(app.input.status().await.unwrap())["pending_commands"] != 1 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(input.begin_shutdown().await.unwrap().cancelled, 1);
+    let result = pending.await.unwrap();
+    assert_eq!(result["reason"]["code"], "shutdown");
+    assert_eq!(result["sent"], 1);
+    drop(app);
+    finish(writer).await.unwrap();
+    let run = fs::read_dir(&root).unwrap().next().unwrap().unwrap().path();
+    let events = fs::read_to_string(run.join("events.jsonl")).unwrap();
+    let last: Value = serde_json::from_str(events.lines().last().unwrap()).unwrap();
+    let release = &last["data"]["value"];
+    assert_eq!(release["reason"], "shutdown");
+    assert_eq!(release["state"]["buttons"], serde_json::json!([]));
+    assert!(release["error"].is_null());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn cleanup_failure_reaches_stderr_after_recording_stops() {
+    const CHILD: &str = "IOTA_TEST_LOG_CLEANUP";
+    if std::env::var_os(CHILD).is_none() {
+        let result = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "log::tests::cleanup_failure_reaches_stderr_after_recording_stops",
+            ])
+            .env(CHILD, "1")
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{result:?}");
+        let stderr = String::from_utf8(result.stderr).unwrap();
+        assert_eq!(stderr.lines().count(), 2, "{stderr}");
+        assert!(!stderr.contains(['\r', '\x1b']), "{stderr}");
+        assert!(
+            stderr.lines().last().unwrap().starts_with("cleanup:"),
+            "{stderr}"
+        );
+        return;
+    }
+    let root = sandbox("cleanup");
+    let (log, worker) = Log::start(Settings {
+        path: root.clone(),
+        ..Settings::default()
+    });
+    let marker = "probe\r\n\x1b[31mcontinued";
+    log.warn(marker);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    let dir = loop {
+        if let Some(entry) = fs::read_dir(&root).unwrap().next() {
+            break entry.unwrap().path();
+        }
+        assert!(std::time::Instant::now() < deadline);
+        thread::yield_now();
+    };
+    fs::create_dir(dir.join(".finished")).unwrap();
+    drop(log);
+    worker.join().unwrap();
+    let record: Value =
+        serde_json::from_slice(&fs::read(dir.join("diagnostics.jsonl")).unwrap()).unwrap();
+    assert_eq!(record["data"]["message"], marker);
+    fs::remove_dir_all(root).unwrap();
+}
+
 #[test]
 fn disabled_outputs_are_not_reported_when_parent_is_not_a_directory() {
     let root = sandbox("parent");

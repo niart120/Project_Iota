@@ -8,7 +8,7 @@ from pathlib import Path
 
 source = Path(__file__).resolve().parent
 sys.path.insert(0, str(source.parent))
-from soak import launch, marker, stop
+from client_runtime import launch, marker, stop
 
 
 def check_unknown_codes():
@@ -206,7 +206,7 @@ def main():
         sys.path.insert(0, str(work))
         for file in ("generate.mjs", "check.mts", "mcp.mts"):
             shutil.copy(source / file, work)
-        shutil.copy("docs/openapi.json", work)
+        shutil.copy(exe.parent / "docs/openapi.json", work)
         subprocess.run(
             [
                 "openapi-python-client",
