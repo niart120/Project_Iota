@@ -13,7 +13,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from urllib.parse import urlencode
 
-from soak import launch, now, post, stop
+from client_runtime import launch, now, post, stop
 
 
 class Incomplete(Exception):

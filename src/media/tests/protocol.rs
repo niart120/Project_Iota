@@ -607,6 +607,73 @@ fn chunk(body: &mut BodyDataStream) -> Option<Bytes> {
 }
 
 #[tokio::test]
+async fn stalled_reader_loses_only_its_stream_while_input_and_video_continue() {
+    use tokio::{
+        io::{AsyncReadExt, AsyncWriteExt},
+        net::{TcpListener, TcpSocket},
+        time::timeout,
+    };
+    let (app, router, input) = crate::tests::fixture();
+    app.input.connect(crate::input::Target::Mock).await.unwrap();
+    let (video, worker) = reserve(&app.media, Kind::Video, "mock");
+    video.track.open(Format::Video {
+        width: 1920,
+        height: 1080,
+        fps: 60.0,
+    });
+    let frame = Bytes::from(vec![7; 1920 * 1080 * 3]);
+    video.track.push(now(), frame.clone());
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let local = crate::socket::Local {
+        listener,
+        limit: Duration::from_millis(150),
+        abort_io: tokio_util::sync::CancellationToken::new(),
+    };
+    let http = tokio::spawn(axum::serve(local, router.clone()).into_future());
+    let peer = TcpSocket::new_v4().unwrap();
+    peer.set_recv_buffer_size(4096).unwrap();
+    let mut peer = peer.connect(addr).await.unwrap();
+    timeout(Duration::from_secs(5), async {
+        peer.write_all(b"GET /api/v1/video/stream HTTP/1.1\r\nHost: localhost:8000\r\n\r\n")
+            .await
+            .unwrap();
+        let mut status = [0; 12];
+        peer.read_exact(&mut status).await.unwrap();
+        assert_eq!(&status, b"HTTP/1.1 200");
+        // ここから読み取らない。もう一方は同じルーターから完全なフレームを受け取る。
+        let mut other = stream(&router, "video").await;
+        assert_eq!(chunk(&mut other).unwrap(), frame);
+        let report = request(
+            &router,
+            "POST",
+            "/api/v1/input/act",
+            r#"{"commands":[{"patch":{"press":["A"]}}]}"#,
+            200,
+        )
+        .await;
+        assert_eq!(report["sent"], 1);
+        // 1 枚だけでは送信バッファに収まる場合がある。別の購読者は読み続ける。
+        let mut frames = tokio::time::interval(Duration::from_millis(16));
+        while video.track.changed.receiver_count() > 1 {
+            frames.tick().await;
+            video.track.push(now(), frame.clone());
+            assert_eq!(chunk(&mut other).unwrap(), frame);
+        }
+        assert_eq!(video_status(&router).await["status"], "connected");
+        video.track.push(now(), frame.clone());
+        assert_eq!(chunk(&mut other).unwrap(), frame);
+    })
+    .await
+    .expect("停滞した接続が解放されないか、他の操作が停止した");
+    http.abort();
+    let _ = http.await;
+    worker.unwrap().finish(&app.media, Ok(()));
+    input.begin_shutdown().await.unwrap();
+}
+
+#[tokio::test]
 async fn shared_source_timeout_then_failure_preserves_input_and_ends_only_affected_streams() {
     let mut config = Config {
         input: Some(crate::input::Target::Mock),
