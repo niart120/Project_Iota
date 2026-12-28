@@ -50,7 +50,8 @@ pub(super) fn run(sink: &Sink, (width, height, fps): (u32, u32, u32)) {
     let (pattern, hz) = if video {
         let mut pattern = vec![0; width as usize * height as usize * 3];
         for row in pattern.chunks_exact_mut(width as usize * 3) {
-            for (x, pixel) in row.chunks_exact_mut(3).enumerate() {
+            let (pixels, _) = row.as_chunks_mut::<3>();
+            for (x, pixel) in pixels.iter_mut().enumerate() {
                 let bar = 7 - (x * 8 / width as usize);
                 for (channel, c) in pixel.iter_mut().enumerate() {
                     *c = if bar & (1 << channel) != 0 { 144 } else { 24 };
