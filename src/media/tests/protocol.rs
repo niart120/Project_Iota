@@ -5,6 +5,7 @@ use crate::{
     tests::{request, response, tool},
 };
 use axum::{Router, body::BodyDataStream};
+use base64::{Engine, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
 use std::fs;
 
@@ -18,13 +19,13 @@ async fn disconnect_error(r: &Router, mcp: bool) -> Value {
     }
 }
 
-fn check_rgb(png_bytes: &[u8], expected: &[u8]) {
+fn check_rgb(png_bytes: &[u8], size: (u32, u32), expected: &[u8]) {
     let mut reader = png::Decoder::new(std::io::Cursor::new(png_bytes))
         .read_info()
         .unwrap();
     let mut pixels = vec![0; expected.len()];
     let info = reader.next_frame(&mut pixels).unwrap();
-    assert_eq!((info.width, info.height), (3, 2));
+    assert_eq!((info.width, info.height), size);
     assert_eq!(info.color_type, png::ColorType::Rgb);
     assert_eq!(info.bit_depth, png::BitDepth::Eight);
     assert_eq!(pixels, expected);
@@ -32,8 +33,6 @@ fn check_rgb(png_bytes: &[u8], expected: &[u8]) {
 
 #[tokio::test]
 async fn raw_png_mcp_and_recordings_preserve_pixels_and_capture_identity() {
-    use base64::{Engine, engine::general_purpose::STANDARD};
-
     let root = log_root();
     let mut config = Config::default();
     config.log.path = root.clone();
@@ -76,13 +75,13 @@ async fn raw_png_mcp_and_recordings_preserve_pixels_and_capture_identity() {
         returned.push(axum::body::to_bytes(reply.into_body(), 4096).await.unwrap());
     }
     assert_eq!(&returned[0][..], &bgr);
-    check_rgb(&returned[1], &rgb);
+    check_rgb(&returned[1], (3, 2), &rgb);
 
     let reply = tool(&router, "observe", json!({"max_width":3})).await;
     let mcp = &reply["content"][0];
     assert_eq!(mcp["mimeType"], "image/png");
     let png = STANDARD.decode(mcp["data"].as_str().unwrap()).unwrap();
-    check_rgb(&png, &rgb);
+    check_rgb(&png, (3, 2), &rgb);
     let meta = &reply["_meta"]["captures"][0]["image"];
     assert_eq!(meta["at_us"], 123);
     assert_eq!(meta["generation"], generation);
@@ -109,7 +108,7 @@ async fn raw_png_mcp_and_recordings_preserve_pixels_and_capture_identity() {
         assert_eq!(event["width"], 3);
         assert_eq!(event["height"], 2);
         let saved = fs::read(dir.join(event["image"].as_str().unwrap())).unwrap();
-        check_rgb(&saved, &rgb);
+        check_rgb(&saved, (3, 2), &rgb);
         if i == 1 {
             assert_eq!(saved, returned[1]);
         }
@@ -118,6 +117,46 @@ async fn raw_png_mcp_and_recordings_preserve_pixels_and_capture_identity() {
         }
     }
     fs::remove_dir_all(root).unwrap();
+}
+
+#[tokio::test]
+async fn mcp_poll_uses_the_latest_frame_even_for_a_completed_request() {
+    let (app, r, input_worker) = crate::tests::fixture();
+    app.input.connect(crate::input::Target::Mock).await.unwrap();
+    let (session, worker) = reserve(&app.media, Kind::Video, "mock");
+    session.track.open(Format::Video {
+        width: 2,
+        height: 1,
+        fps: 60.0,
+    });
+    session.track.push(123, Bytes::from_static(b"123456"));
+    let receipt = tool(&r, "dispatch", json!({"commands":[{"replace":{}}]})).await;
+    let id = &receipt["structuredContent"]["request_id"];
+    let first = tool(&r, "poll", json!({"request_id":id,"wait_us":1000000})).await;
+    let report = &first["structuredContent"]["input"];
+    assert_eq!(report["status"], "completed", "{first}");
+    assert_eq!(report["request_id"], *id);
+    let before = &first["_meta"]["captures"][0]["image"];
+    assert_eq!(before["at_us"], 123);
+
+    session.track.push(456, Bytes::from_static(b"abcdef"));
+    let second = tool(&r, "poll", json!({"request_id":id})).await;
+    assert_eq!(second["structuredContent"]["input"], *report);
+    let after = &second["_meta"]["captures"][0]["image"];
+    assert_eq!(after["at_us"], 456);
+    assert_ne!(before["observation_id"], after["observation_id"]);
+    for (reply, rgb) in [(&first, b"321654"), (&second, b"cbafed")] {
+        let image = reply["content"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|item| item["type"] == "image")
+            .unwrap();
+        let png = STANDARD.decode(image["data"].as_str().unwrap()).unwrap();
+        check_rgb(&png, (2, 1), rgb);
+    }
+    worker.unwrap().finish(&app.media, Ok(()));
+    input_worker.begin_shutdown().await.unwrap();
 }
 
 #[tokio::test]

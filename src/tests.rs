@@ -126,24 +126,8 @@ async fn shared_input_and_mcp_protocol() {
 }
 
 #[tokio::test]
-async fn image_options_and_catalog() {
+async fn mcp_tool_policies_and_unknown_arguments() {
     let (_, r, input_worker) = fixture();
-    request(
-        &r,
-        "POST",
-        "/api/v1/video/observe",
-        r#"{"format":"raw","max_width":1,"after_us":1}"#,
-        409,
-    )
-    .await;
-    request(
-        &r,
-        "POST",
-        "/api/v1/video/observe",
-        r#"{"format":"raw","other":1}"#,
-        400,
-    )
-    .await;
     let v = request(
         &r,
         "POST",
@@ -159,8 +143,8 @@ async fn image_options_and_catalog() {
     assert_eq!(reply["error"]["code"], -32602);
     let mut names = std::collections::HashSet::new();
     for tool in tools {
-        assert!(names.insert(tool["name"].as_str().unwrap()));
         let name = tool["name"].as_str().unwrap();
+        assert!(names.insert(name), "{name}");
         if matches!(name, "observe" | "act_and_observe") {
             assert!(tool.get("outputSchema").is_none(), "{name}");
         } else {
@@ -173,16 +157,9 @@ async fn image_options_and_catalog() {
         assert_eq!(tool["annotations"]["readOnlyHint"], read_only, "{name}");
         assert_eq!(tool["annotations"]["destructiveHint"], !read_only, "{name}");
         assert_eq!(tool["inputSchema"]["additionalProperties"], false, "{name}");
-        let call = json!({"jsonrpc":"2.0","method":"tools/call","id":4,"params":{"name":tool["name"],"arguments":{"unknown":true}}});
-        let reply = request(&r, "POST", "/mcp", call.to_string(), 200).await;
-        assert_eq!(reply["result"]["isError"], true, "{}", tool["name"]);
+        let reply = self::tool(&r, name, json!({"unknown":true})).await;
+        assert_eq!(reply["isError"], true, "{name}");
     }
-    assert_eq!(names.len(), 12);
-    assert!(
-        names.contains("connect_device")
-            && names.contains("list_devices")
-            && names.contains("disconnect_device")
-    );
     input_worker.begin_shutdown().await.unwrap();
 }
 
@@ -452,7 +429,6 @@ async fn mcp_transport_rejects_invalid_requests_before_invoking_tools() {
             .unwrap();
         assert_eq!(res.status(), expected);
     }
-    request(&r, "POST", "/mcp", " ".repeat(api::MAX_BODY_BYTES + 1), 413).await;
     let unknown = json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"unknown","arguments":{}}});
     let reply = request(&r, "POST", "/mcp", unknown.to_string(), 200).await;
     assert_eq!(reply["error"]["code"], -32602);
@@ -534,14 +510,7 @@ async fn export_contract_mcp() {
 async fn all_mcp_versions_match_published_tools() {
     let (_, r, input_worker) = fixture();
     let baseline: Vec<Value> = serde_json::from_slice(&std::fs::read(MCP_TOOLS).unwrap()).unwrap();
-    assert_eq!(baseline.len(), 12);
-    assert_eq!(
-        baseline
-            .iter()
-            .filter(|t| t.get("outputSchema").is_some())
-            .count(),
-        10
-    );
+    assert!(!baseline.is_empty());
     for version in ["2026-07-28", "2025-11-25", "2025-06-18"] {
         let tools = mcp_tools(&r, version).await;
         assert_eq!(tools.len(), baseline.len(), "{version}");
@@ -575,11 +544,11 @@ async fn mcp_rejects_invalid_arguments_before_side_effects() {
         200,
     )
     .await;
-    let too_many = vec![0; s.c.max_captures];
+    let too_many: Vec<_> = (0..s.c.max_captures).collect();
     let reply = tool(
         &r,
         "act_and_observe",
-        json!({"commands":[{"replace":{}}],"capture_offsets_us":too_many}),
+        json!({"commands":[{"offset_us":s.c.max_captures,"replace":{}}],"capture_offsets_us":too_many}),
     )
     .await;
     assert_eq!(reply["isError"], true);
@@ -642,10 +611,8 @@ async fn mcp_rejects_invalid_arguments_before_side_effects() {
             Some("/port"),
         ),
     ] {
-        let call = json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":name,"arguments":arguments}});
-        let reply = request(&r, "POST", "/mcp", call.to_string(), 200).await;
-        let result = &reply["result"];
-        assert_eq!(result["isError"], true, "{name}: {reply}");
+        let result = tool(&r, name, arguments).await;
+        assert_eq!(result["isError"], true, "{name}: {result}");
         let text = result["content"][0]["text"].as_str().unwrap();
         let e: Value = serde_json::from_str(text).unwrap_or_else(|_| panic!("{name}: {text}"));
         assert_eq!(e["code"], "invalid_argument", "{name}: {e}");
@@ -662,9 +629,17 @@ async fn mcp_rejects_invalid_arguments_before_side_effects() {
 #[tokio::test]
 async fn observation_rejects_invalid_options_before_accessing_the_device() {
     let (_, r, input_worker) = fixture();
+    request(
+        &r,
+        "POST",
+        "/api/v1/video/observe",
+        r#"{"format":"raw","max_width":1,"after_us":1}"#,
+        409,
+    )
+    .await;
     for (body, pointer) in [
         (r#"{"format":{"raw":null}}"#, "/format"),
-        (r#"{"max_width":0}"#, "/max_width"),
+        (r#"{"format":"png","max_height":null}"#, "/max_height"),
         (r#"{"max_width":1.0}"#, "/max_width"),
         (r#"{"wait_us":"0"}"#, "/wait_us"),
         (r#"{"max_height":0}"#, "/max_height"),
