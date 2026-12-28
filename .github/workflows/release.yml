@@ -1,0 +1,59 @@
+name: Release candidate
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  checks:
+    if: github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/ci.yml
+
+  candidate:
+    needs: checks
+    runs-on: windows-2025
+    timeout-minutes: 30
+    env:
+      RUSTUP_TOOLCHAIN: stable
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Rust stable
+        run: rustup toolchain install stable --profile minimal --no-self-update
+      - name: Package
+        run: cargo xtask package
+      - name: Verify
+        run: |
+          $archives = @(Get-ChildItem -LiteralPath dist -File -Filter '*.zip')
+          if ($archives.Count -ne 1) { throw 'Expected exactly one ZIP in dist' }
+          $zip = $archives[0].FullName
+          "IOTA_ZIP=$zip" >> $env:GITHUB_ENV
+          cargo xtask verify $zip
+      - name: Summarize candidate
+        run: |
+          $metadata = cargo metadata --locked --no-deps --format-version 1 | ConvertFrom-Json
+          $product = @($metadata.packages | Where-Object name -eq 'iota-gameio')
+          if ($product.Count -ne 1) { throw 'Expected one iota-gameio package' }
+          $checksum = (Get-Content -LiteralPath "$env:IOTA_ZIP.sha256" -Raw).Trim()
+          $summary = @(
+            "### IOTA v$($product[0].version)"
+            ""
+            "- Commit: $env:GITHUB_SHA"
+            "- Target: x86_64-pc-windows-msvc"
+            "- Runner: $env:ImageOS ($env:ImageVersion)"
+            "- Rust: $(rustc --version)"
+            "- cargo xtask verify: passed"
+            ""
+            "SHA-256"
+            ""
+            "    $checksum"
+          )
+          $summary
+          $summary >> $env:GITHUB_STEP_SUMMARY
