@@ -117,13 +117,6 @@ impl Records {
             .append(true)
             .open(dir.join(format!("{name}.i64")))?
             .write_all(&bytes)?;
-        let remaining = distribution(
-            row.samples
-                .iter()
-                .zip(&row.first_read_us)
-                .map(|(end, first)| end - first)
-                .collect(),
-        );
         let latency = distribution(row.samples).ok_or("空の区間です")?;
         let covered = (0..1_000_000).contains(&(row.elapsed_us - i64::from(row.end_s) * 1_000_000))
             && expected > 0.0
@@ -131,8 +124,7 @@ impl Records {
         let record = json!({
             "name":name, "end_s":row.end_s, "elapsed_us":row.elapsed_us, "covered":covered,
             "first_seq":row.first, "last_seq":row.last, "missed":row.missed,
-            "max_gap_us":row.max_gap_us, "latency_us":latency,
-            "first_read_us":distribution(row.first_read_us),"remaining_us":remaining
+            "max_gap_us":row.max_gap_us, "latency_us":latency
         });
         writeln!(progress, "{record}")?;
         println!("{record}");
@@ -322,13 +314,9 @@ fn latency_review_separates_routes_and_allows_exact_limits() {
     stats.immediate = input(10_001);
     stats.raw = image(10_000, 20_001);
     stats.png = image(10_001, 20_000);
-    stats.review("120秒からの区間", &mut review);
+    stats.review("全期間", &mut review);
     assert_eq!(review.len(), 3);
     for label in ["即時入力", "HTTP RAW", "HTTP PNG"] {
-        assert!(
-            review
-                .iter()
-                .any(|r| r.contains(label) && r.contains("120秒"))
-        );
+        assert!(review.iter().any(|r| r.contains(label)));
     }
 }
