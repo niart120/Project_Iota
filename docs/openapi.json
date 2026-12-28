@@ -2184,7 +2184,7 @@
                         "default_max_width": 640
                       },
                       "recording_errors": {},
-                      "version": "1.0.0",
+                      "version": "1.1.0",
                       "video": {
                         "device": null,
                         "error": null,
