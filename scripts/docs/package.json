@@ -1,0 +1,10 @@
+{
+  "name": "iota-api-docs",
+  "private": true,
+  "scripts": {
+    "build": "node build.mjs"
+  },
+  "devDependencies": {
+    "@redocly/cli": "2.99.0"
+  }
+}

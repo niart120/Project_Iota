@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{title}} · {{templateOptions.version}}</title>
+  <style>
+    body { margin: 0; }
+    .iota-links { display: flex; flex-wrap: wrap; gap: .5rem 1.5rem; padding: .75rem 1.5rem;
+      background: #16283e; color: white; font: 14px system-ui, sans-serif; }
+    .iota-links a { color: #b7e6ff; }
+  </style>
+  {{{redocHead}}}
+</head>
+<body>
+  <nav class="iota-links" aria-label="開発資料">
+    <strong>IOTA {{templateOptions.version}}</strong>
+    <a href="openapi.json">OpenAPI JSON</a>
+    <a href="https://github.com/niart120/Project_Iota/blob/{{templateOptions.revision}}/docs/client.md">クライアント開発ガイド</a>
+    <a href="https://github.com/niart120/Project_Iota/blob/{{templateOptions.revision}}/docs/input.md">入力と予約</a>
+    <a href="https://github.com/niart120/Project_Iota/blob/{{templateOptions.revision}}/docs/media.md">映像と音声</a>
+  </nav>
+  {{{redocHTML}}}
+</body>
+</html>

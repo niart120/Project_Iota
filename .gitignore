@@ -6,3 +6,4 @@ __pycache__/
 /logs/
 /iota.toml
 /profiles/
+/scripts/docs/node_modules/

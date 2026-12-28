@@ -48,6 +48,7 @@ MCP の Streamable HTTP URL は `http://127.0.0.1:10740/mcp` です。実機を�
   - HTTP API: [OpenAPI 3.1 定義](docs/openapi.json)
   - MCP: [MCP ツール定義](docs/mcp-tools.json)
 - 詳細仕様
+  - [HTTP API リファレンス（正式リリース版）](https://niart120.github.io/Project_Iota/)
   - [入力 API と送信規則](docs/input.md)
   - [映像・音声と Ponkan](docs/media.md)
   - [Windows の映像・録音デバイス](docs/windows.md)
