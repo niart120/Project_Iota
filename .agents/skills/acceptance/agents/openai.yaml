@@ -1,0 +1,4 @@
+interface:
+  display_name: "Acceptance"
+  short_description: "初回受入と配布時の検証を区別し、変更に応じた試験と判定根拠を整理する"
+  default_prompt: "$acceptance を使い、配布候補の累積差分から必要な検査を選び、今回の結果・引き継ぐ実績・未検証の範囲を分けてください。"

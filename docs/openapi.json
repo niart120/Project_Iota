@@ -1,0 +1,4654 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "IOTA HTTP API",
+    "description": "同一 PC 上のゲーム機器を操作・観測する。認証や事前セッションは不要。Host は 127.0.0.1 または localhost と待受ポートを使い、Origin は省略するか同じ条件の HTTP オリジンを使う。POST は application/json のオブジェクトを送り、引数がない場合も {} を送る。本文は最大 4 MiB。未知の引数は拒否する。応答では未知の項目を読み飛ばす。replace に使える State と再接続に使える InputTarget の項目は固定する。キーは同じオブジェクト内で重複させない。整数は小数点・指数なし、ゼロは 0 と書く。時刻と時間は整数マイクロ秒。エラー時は application/problem+json の code で判定する。各操作の例は既知のコードを示す。問題と入力終了理由の code は追加され得る。未知の問題では入力を自動再送しない。",
+    "license": {
+      "name": "MIT",
+      "identifier": "MIT"
+    },
+    "version": "1.0.0"
+  },
+  "servers": [
+    {
+      "url": "http://127.0.0.1:{port}/api/v1",
+      "variables": {
+        "port": {
+          "default": "8000"
+        }
+      }
+    }
+  ],
+  "paths": {
+    "/audio/connect": {
+      "post": {
+        "tags": [
+          "audio"
+        ],
+        "summary": "音声の取得を開始する",
+        "description": "list の device で指定する。接続中の切り替えには先に disconnect を呼ぶ。異常終了後の接続は明示的にやり直す。",
+        "operationId": "audio_connect",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Device"
+              },
+              "examples": {
+                "mock": {
+                  "value": {
+                    "device": "mock"
+                  }
+                }
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "音声の取得を開始する。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AudioStatus"
+                },
+                "examples": {
+                  "mock": {
+                    "value": {
+                      "device": "mock",
+                      "error": null,
+                      "format": {
+                        "channels": 2,
+                        "generation": "b16b6f51c9c14d45bfc960f463a61cc0-g8",
+                        "rate": 48000,
+                        "sample": "s16le"
+                      },
+                      "status": "connected"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/invalid_argument"
+          },
+          "403": {
+            "description": "`forbidden` Host または Origin を確認してください。\n\n`mock_disabled` 起動設定でこの系統の mock が許可されていません。",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "examples": {
+                  "forbidden": {
+                    "value": {
+                      "code": "forbidden",
+                      "detail": "Host または Origin を確認してください。",
+                      "status": 403,
+                      "title": "接続元が許可されていません",
+                      "type": "urn:iota:forbidden"
+                    }
+                  },
+                  "mock_disabled": {
+                    "value": {
+                      "code": "mock_disabled",
+                      "detail": "起動設定でこの系統の mock が許可されていません。",
+                      "status": 403,
+                      "title": "模擬機器の利用が無効です",
+                      "type": "urn:iota:mock_disabled"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "405": {
+            "$ref": "#/components/responses/method_not_allowed"
+          },
+          "409": {
+            "description": "`already_connected` 別の接続を開始するには先に切断してください。\n\n`disconnected` 機器が未接続、または処理中に切断されました。\n\n`device_releasing` 前の取得元を解放中です。状態を確認してください。",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "examples": {
+                  "already_connected": {
+                    "value": {
+                      "code": "already_connected",
+                      "detail": "別の接続を開始するには先に切断してください。",
+                      "status": 409,
+                      "title": "機器は接続済みです",
+                      "type": "urn:iota:already_connected"
+                    }
+                  },
+                  "device_releasing": {
+                    "value": {
+                      "code": "device_releasing",
+                      "detail": "前の取得元を解放中です。状態を確認してください。",
+                      "status": 409,
+                      "title": "機器を解放中です",
+                      "type": "urn:iota:device_releasing"
+                    }
+                  },
+                  "disconnected": {
+                    "value": {
+                      "code": "disconnected",
+                      "detail": "機器が未接続、または処理中に切断されました。",
+                      "status": 409,
+                      "title": "機器が接続されていません",
+                      "type": "urn:iota:disconnected"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "413": {
+            "$ref": "#/components/responses/payload_too_large"
+          },
+          "415": {
+            "$ref": "#/components/responses/unsupported_media_type"
+          },
+          "500": {
+            "$ref": "#/components/responses/internal"
+          },
+          "503": {
+            "description": "`shutting_down` サーバーは終了処理中です。\n\n`device_error` 機器の状態と診断ログを確認してください。",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "examples": {
+                  "device_error": {
+                    "value": {
+                      "code": "device_error",
+                      "detail": "機器の状態と診断ログを確認してください。",
+                      "status": 503,
+                      "title": "機器の処理に失敗しました",
+                      "type": "urn:iota:device_error"
+                    }
+                  },
+                  "shutting_down": {
+                    "value": {
+                      "code": "shutting_down",
+                      "detail": "サーバーは終了処理中です。",
+                      "status": 503,
+                      "title": "サーバーは終了処理中です",
+                      "type": "urn:iota:shutting_down"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "その他のエラー。未知の code でも HTTP ステータスと詳細を保持する。",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/audio/disconnect": {
+      "post": {
+        "tags": [
+          "audio"
+        ],
+        "summary": "音声の取得と配信を停止する",
+        "description": "指定系統のストリームを終了する。同じ Ponkan の別系統が取得中なら機器の接続を維持する。\n成功時は対象世代の切断結果を返す。解放待ちで取得側が失敗を報告した場合は device_error、期限を超えた場合は release_timeout。最新の接続状態は status で確認する。",
+        "operationId": "audio_disconnect",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Empty"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "音声の取得と配信を停止する。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AudioStatus"
+                },
+                "examples": {
+                  "released": {
+                    "value": {
+                      "device": null,
+                      "error": null,
+                      "format": null,
+                      "status": "disconnected"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/invalid_argument"
+          },
+          "403": {
+            "$ref": "#/components/responses/forbidden"
+          },
+          "405": {
+            "$ref": "#/components/responses/method_not_allowed"
+          },
+          "413": {
+            "$ref": "#/components/responses/payload_too_large"
+          },
+          "415": {
+            "$ref": "#/components/responses/unsupported_media_type"
+          },
+          "500": {
+            "$ref": "#/components/responses/internal"
+          },
+          "503": {
+            "description": "`shutting_down` サーバーは終了処理中です。\n\n`release_timeout` 機器の解放待ちが上限に達しました。\n\n`device_error` 機器の状態と診断ログを確認してください。",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "examples": {
+                  "device_error": {
+                    "value": {
+                      "code": "device_error",
+                      "detail": "機器の状態と診断ログを確認してください。",
+                      "status": 503,
+                      "title": "機器の処理に失敗しました",
+                      "type": "urn:iota:device_error"
+                    }
+                  },
+                  "release_timeout": {
+                    "value": {
+                      "code": "release_timeout",
+                      "detail": "機器の解放待ちが上限に達しました。",
+                      "status": 503,
+                      "title": "機器解放の待機時間を超えました",
+                      "type": "urn:iota:release_timeout"
+                    }
+                  },
+                  "shutting_down": {
+                    "value": {
+                      "code": "shutting_down",
+                      "detail": "サーバーは終了処理中です。",
+                      "status": 503,
+                      "title": "サーバーは終了処理中です",
+                      "type": "urn:iota:shutting_down"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "その他のエラー。未知の code でも HTTP ステータスと詳細を保持する。",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/audio/format": {
+      "post": {
+        "tags": [
+          "audio"
+        ],
+        "summary": "音声の形式と接続世代を取得する",
+        "description": "配信開始前に形式を確認し、generation の値を audio/stream のクエリーに渡す。",
+        "operationId": "audio_format",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Empty"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "音声の形式と接続世代を取得する。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Audio"
+                },
+                "examples": {
+                  "mock": {
+                    "value": {
+                      "channels": 2,
+                      "generation": "b16b6f51c9c14d45bfc960f463a61cc0-g8",
+                      "rate": 48000,
+                      "sample": "s16le"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/invalid_argument"
+          },
+          "403": {
+            "$ref": "#/components/responses/forbidden"
+          },
+          "405": {
+            "$ref": "#/components/responses/method_not_allowed"
+          },
+          "409": {
+            "description": "`disconnected` 機器が未接続、または処理中に切断されました。",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "examples": {
+                  "disconnected": {
+                    "value": {
+                      "code": "disconnected",
+                      "detail": "機器が未接続、または処理中に切断されました。",
+                      "status": 409,
+                      "title": "機器が接続されていません",
+                      "type": "urn:iota:disconnected"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "413": {
+            "$ref": "#/components/responses/payload_too_large"
+          },
+          "415": {
+            "$ref": "#/components/responses/unsupported_media_type"
+          },
+          "500": {
+            "$ref": "#/components/responses/internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/shutting_down"
+          },
+          "default": {
+            "description": "その他のエラー。未知の code でも HTTP ステータスと詳細を保持する。",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/audio/list": {
+      "post": {
+        "tags": [
+          "audio"
+        ],
+        "summary": "音声の取得元を列挙する",
+        "description": "機器名と接続用の device を返す。warnings があれば候補が一部欠けている場合がある。",
+        "operationId": "audio_list",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Empty"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "音声の取得元を列挙する。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Devices"
+                },
+                "examples": {
+                  "mock": {
+                    "value": {
+                      "devices": [
+                        {
+                          "device": "mock",
+                          "name": "mock"
+                        }
+                      ],
+                      "warnings": []
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/invalid_argument"
+          },
+          "403": {
+            "$ref": "#/components/responses/forbidden"
+          },
+          "405": {
+            "$ref": "#/components/responses/method_not_allowed"
+          },
+          "413": {
+            "$ref": "#/components/responses/payload_too_large"
+          },
+          "415": {
+            "$ref": "#/components/responses/unsupported_media_type"
+          },
+          "500": {
+            "$ref": "#/components/responses/internal"
+          },
+          "503": {
+            "description": "`shutting_down` サーバーは終了処理中です。\n\n`enumeration_timeout` 機器の列挙待ちが上限に達しました。\n\n`device_error` 機器の状態と診断ログを確認してください。",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "examples": {
+                  "device_error": {
+                    "value": {
+                      "code": "device_error",
+                      "detail": "機器の状態と診断ログを確認してください。",
+                      "status": 503,
+                      "title": "機器の処理に失敗しました",
+                      "type": "urn:iota:device_error"
+                    }
+                  },
+                  "enumeration_timeout": {
+                    "value": {
+                      "code": "enumeration_timeout",
+                      "detail": "機器の列挙待ちが上限に達しました。",
+                      "status": 503,
+                      "title": "機器列挙の待機時間を超えました",
+                      "type": "urn:iota:enumeration_timeout"
+                    }
+                  },
+                  "shutting_down": {
+                    "value": {
+                      "code": "shutting_down",
+                      "detail": "サーバーは終了処理中です。",
+                      "status": 503,
+                      "title": "サーバーは終了処理中です",
+                      "type": "urn:iota:shutting_down"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "その他のエラー。未知の code でも HTTP ステータスと詳細を保持する。",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/audio/status": {
+      "post": {
+        "tags": [
+          "audio"
+        ],
+        "summary": "音声の接続状態を確認する",
+        "description": "status で接続中・利用可能・解放中・異常・未接続を区別する。取得停止中は format が null になり、異常の詳細は error に残る。",
+        "operationId": "audio_status",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Empty"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "音声の接続状態を確認する。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AudioStatus"
+                },
+                "examples": {
+                  "mock": {
+                    "value": {
+                      "device": "mock",
+                      "error": null,
+                      "format": {
+                        "channels": 2,
+                        "generation": "b16b6f51c9c14d45bfc960f463a61cc0-g8",
+                        "rate": 48000,
+                        "sample": "s16le"
+                      },
+                      "status": "connected"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/invalid_argument"
+          },
+          "403": {
+            "$ref": "#/components/responses/forbidden"
+          },
+          "405": {
+            "$ref": "#/components/responses/method_not_allowed"
+          },
+          "413": {
+            "$ref": "#/components/responses/payload_too_large"
+          },
+          "415": {
+            "$ref": "#/components/responses/unsupported_media_type"
+          },
+          "500": {
+            "$ref": "#/components/responses/internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/shutting_down"
+          },
+          "default": {
+            "description": "その他のエラー。未知の code でも HTTP ステータスと詳細を保持する。",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/audio/stream": {
+      "get": {
+        "tags": [
+          "audio"
+        ],
+        "summary": "音声の連続配信を受け取る",
+        "description": "取得した PCM をチャンネル交互に送る。rate、channels、sample は audio/format で確認する。未送信分が保持時間を超えると古いデータを破棄する。 本文にヘッダーや時刻は付かない。本文を一括取得せずストリーミング受信を使う。HTTP チャンク境界はデータの区切りと一致しない。途切れた末尾の不完全なデータは捨て、再接続時に形式を確認し直す。",
+        "operationId": "audio_stream",
+        "parameters": [
+          {
+            "name": "generation",
+            "in": "query",
+            "description": "format で得た値を URL エンコードして指定する。省略時は接続時点の世代。",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "連続配信を受け取る。",
+            "headers": {
+              "X-Iota-Generation": {
+                "$ref": "#/components/headers/Generation"
+              }
+            },
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "$ref": "#/components/schemas/Binary"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/invalid_argument"
+          },
+          "403": {
+            "$ref": "#/components/responses/forbidden"
+          },
+          "405": {
+            "$ref": "#/components/responses/method_not_allowed"
+          },
+          "409": {
+            "description": "`disconnected` 機器が未接続、または処理中に切断されました。\n\n`format_changed` 異なる接続世代です。形式を取得し直してください。",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "examples": {
+                  "disconnected": {
+                    "value": {
+                      "code": "disconnected",
+                      "detail": "機器が未接続、または処理中に切断されました。",
+                      "status": 409,
+                      "title": "機器が接続されていません",
+                      "type": "urn:iota:disconnected"
+                    }
+                  },
+                  "format_changed": {
+                    "value": {
+                      "code": "format_changed",
+                      "detail": "異なる接続世代です。形式を取得し直してください。",
+                      "status": 409,
+                      "title": "配信の世代が変わりました",
+                      "type": "urn:iota:format_changed"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/shutting_down"
+          },
+          "default": {
+            "description": "その他のエラー。未知の code でも HTTP ステータスと詳細を保持する。",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/clock": {
+      "post": {
+        "tags": [
+          "server"
+        ],
+        "summary": "サーバー時計を読む",
+        "description": "現在の QPC をマイクロ秒で返す。絶対時刻 at_us に使う場合は通信・受付に必要な余裕を加える。",
+        "operationId": "clock",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Empty"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "サーバー時計を読む。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Clock"
+                },
+                "examples": {
+                  "QPC": {
+                    "value": {
+                      "clock": "QPC",
+                      "now_us": 4800000
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/invalid_argument"
+          },
+          "403": {
+            "$ref": "#/components/responses/forbidden"
+          },
+          "405": {
+            "$ref": "#/components/responses/method_not_allowed"
+          },
+          "413": {
+            "$ref": "#/components/responses/payload_too_large"
+          },
+          "415": {
+            "$ref": "#/components/responses/unsupported_media_type"
+          },
+          "500": {
+            "$ref": "#/components/responses/internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/shutting_down"
+          },
+          "default": {
+            "description": "その他のエラー。未知の code でも HTTP ステータスと詳細を保持する。",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/input/act": {
+      "post": {
+        "tags": [
+          "input"
+        ],
+        "summary": "操作列の実行終了まで待つ",
+        "description": "各行で patch（差分）か replace（全置換）を指定する。全行に at_us を指定する絶対列と、開始からの offset_us を使う相対列は混在できない。hold_us は押下などの非中立要素だけの解除を予約する。未対応操作や予約枠不足があれば全体を拒否する。受付後の通信切断で予約は消えない。 待機上限はない。HTTP 200 でも取消や送信失敗があり得るため status と sent を確認する。同期結果は再照会用に保存しない。",
+        "operationId": "input_act",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Sequence"
+              },
+              "examples": {
+                "neutral": {
+                  "value": {
+                    "commands": [
+                      {
+                        "replace": {}
+                      }
+                    ]
+                  }
+                },
+                "timed_press": {
+                  "value": {
+                    "commands": [
+                      {
+                        "hold_us": 80000,
+                        "patch": {
+                          "press": [
+                            "A"
+                          ]
+                        }
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "操作列の実行終了まで待つ。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Result"
+                },
+                "examples": {
+                  "partial_failure": {
+                    "value": {
+                      "reason": {
+                        "code": "write_failed",
+                        "detail": "書き込みに失敗しました"
+                      },
+                      "request_id": "b16b6f51c9c14d45bfc960f463a61cc0-r17",
+                      "sent": 1,
+                      "sent_us": [
+                        5000120
+                      ],
+                      "start_us": 5000000,
+                      "status": "failed",
+                      "total": 2
+                    }
+                  },
+                  "success": {
+                    "value": {
+                      "reason": null,
+                      "request_id": "b16b6f51c9c14d45bfc960f463a61cc0-r17",
+                      "sent": 2,
+                      "sent_us": [
+                        5000120,
+                        5080040
+                      ],
+                      "start_us": 5000000,
+                      "status": "completed",
+                      "total": 2
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`invalid_argument` 本文・引数・値の組み合わせが不正です。\n\n`command_limit_exceeded` 展開後の命令数が要求上限または予約総容量を超えます。操作列を短くしてください。",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "examples": {
+                  "command_limit_exceeded": {
+                    "value": {
+                      "code": "command_limit_exceeded",
+                      "detail": "展開後の命令数が要求上限または予約総容量を超えます。操作列を短くしてください。",
+                      "status": 400,
+                      "title": "命令数の上限を超えています",
+                      "type": "urn:iota:command_limit_exceeded"
+                    }
+                  },
+                  "invalid_argument": {
+                    "value": {
+                      "code": "invalid_argument",
+                      "detail": "本文・引数・値の組み合わせが不正です。",
+                      "status": 400,
+                      "title": "引数が不正です",
+                      "type": "urn:iota:invalid_argument"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/forbidden"
+          },
+          "405": {
+            "$ref": "#/components/responses/method_not_allowed"
+          },
+          "409": {
+            "description": "`unsupported_input` 接続機器の対応機能を status の input.capabilities で確認してください。\n\n`disconnected` 機器が未接続、または処理中に切断されました。\n\n`queue_full` 展開後の命令が予約の空き枠に収まりません。",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "examples": {
+                  "disconnected": {
+                    "value": {
+                      "code": "disconnected",
+                      "detail": "機器が未接続、または処理中に切断されました。",
+                      "status": 409,
+                      "title": "機器が接続されていません",
+                      "type": "urn:iota:disconnected"
+                    }
+                  },
+                  "queue_full": {
+                    "value": {
+                      "code": "queue_full",
+                      "detail": "展開後の命令が予約の空き枠に収まりません。",
+                      "status": 409,
+                      "title": "入力予約の空きが不足しています",
+                      "type": "urn:iota:queue_full"
+                    }
+                  },
+                  "unsupported_input": {
+                    "value": {
+                      "code": "unsupported_input",
+                      "detail": "接続機器の対応機能を status の input.capabilities で確認してください。",
+                      "status": 409,
+                      "title": "接続機器が入力に対応していません",
+                      "type": "urn:iota:unsupported_input"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "413": {
+            "$ref": "#/components/responses/payload_too_large"
+          },
+          "415": {
+            "$ref": "#/components/responses/unsupported_media_type"
+          },
+          "500": {
+            "$ref": "#/components/responses/internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/shutting_down"
+          },
+          "default": {
+            "description": "その他のエラー。未知の code でも HTTP ステータスと詳細を保持する。",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/input/cancel": {
+      "post": {
+        "tags": [
+          "input"
+        ],
+        "summary": "指定した要求の未送信命令を取り消す",
+        "description": "解除予約も取り消すため、現在の押下は残る。終了済みなら保持中の結果を返す。全入力を解除するには input/stop を使う。",
+        "operationId": "input_cancel",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Cancel"
+              },
+              "examples": {
+                "cancel": {
+                  "value": {
+                    "request_id": "b16b6f51c9c14d45bfc960f463a61cc0-r17"
+                  }
+                }
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "指定した要求の未送信命令を取り消す。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Result"
+                },
+                "examples": {
+                  "cancelled": {
+                    "value": {
+                      "reason": {
+                        "code": "cancel",
+                        "detail": "この要求の予約を取り消しました"
+                      },
+                      "request_id": "b16b6f51c9c14d45bfc960f463a61cc0-r17",
+                      "sent": 1,
+                      "sent_us": [
+                        5000120
+                      ],
+                      "start_us": 5000000,
+                      "status": "cancelled",
+                      "total": 2
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/invalid_argument"
+          },
+          "403": {
+            "$ref": "#/components/responses/forbidden"
+          },
+          "404": {
+            "description": "`request_not_found` 未登録、保持件数の範囲外、同期完了済み、または以前の起動の操作 ID です。",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "examples": {
+                  "request_not_found": {
+                    "value": {
+                      "code": "request_not_found",
+                      "detail": "未登録、保持件数の範囲外、同期完了済み、または以前の起動の操作 ID です。",
+                      "status": 404,
+                      "title": "非同期要求が見つかりません",
+                      "type": "urn:iota:request_not_found"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "405": {
+            "$ref": "#/components/responses/method_not_allowed"
+          },
+          "413": {
+            "$ref": "#/components/responses/payload_too_large"
+          },
+          "415": {
+            "$ref": "#/components/responses/unsupported_media_type"
+          },
+          "500": {
+            "$ref": "#/components/responses/internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/shutting_down"
+          },
+          "default": {
+            "description": "その他のエラー。未知の code でも HTTP ステータスと詳細を保持する。",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/input/cancel_all": {
+      "post": {
+        "tags": [
+          "input"
+        ],
+        "summary": "全要求の未送信命令を取り消す",
+        "description": "同期操作を含めて全予約を取り消す。現在のボタンやスティックの状態は維持する。",
+        "operationId": "input_cancel_all",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Empty"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "全要求の未送信命令を取り消す。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Cancelled"
+                },
+                "examples": {
+                  "cancellation": {
+                    "value": {
+                      "cancelled": 1
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/invalid_argument"
+          },
+          "403": {
+            "$ref": "#/components/responses/forbidden"
+          },
+          "405": {
+            "$ref": "#/components/responses/method_not_allowed"
+          },
+          "413": {
+            "$ref": "#/components/responses/payload_too_large"
+          },
+          "415": {
+            "$ref": "#/components/responses/unsupported_media_type"
+          },
+          "500": {
+            "$ref": "#/components/responses/internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/shutting_down"
+          },
+          "default": {
+            "description": "その他のエラー。未知の code でも HTTP ステータスと詳細を保持する。",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/input/connect": {
+      "post": {
+        "tags": [
+          "input"
+        ],
+        "summary": "入力機器に接続する",
+        "description": "接続時に全解除を送信する。ポートとファームウェアを確認してから実行する。既に接続している場合は先に input/disconnect を呼ぶ。",
+        "operationId": "input_connect",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InputConnect"
+              },
+              "examples": {
+                "custom_speed": {
+                  "value": {
+                    "baud_rate": 115200,
+                    "port": "COM4",
+                    "protocol": "pokecon"
+                  }
+                },
+                "mock": {
+                  "value": {
+                    "device": "mock"
+                  }
+                },
+                "serial": {
+                  "value": {
+                    "port": "COM3",
+                    "protocol": "ch552"
+                  }
+                }
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "入力機器に接続する。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InputStatus"
+                },
+                "examples": {
+                  "mock": {
+                    "value": {
+                      "capabilities": {
+                        "buttons": [
+                          "A",
+                          "B",
+                          "CAPTURE",
+                          "HOME",
+                          "L",
+                          "LS",
+                          "MINUS",
+                          "PLUS",
+                          "R",
+                          "RS",
+                          "SELECT",
+                          "START",
+                          "X",
+                          "Y",
+                          "ZL",
+                          "ZR"
+                        ],
+                        "dpad": true,
+                        "sticks": [
+                          "left",
+                          "right"
+                        ],
+                        "touch": {
+                          "height": 240,
+                          "width": 320
+                        }
+                      },
+                      "error": null,
+                      "pending_commands": 0,
+                      "state": {
+                        "buttons": [],
+                        "dpad": "CENTER",
+                        "left": [
+                          0,
+                          0
+                        ],
+                        "right": [
+                          0,
+                          0
+                        ],
+                        "touch": []
+                      },
+                      "status": "connected",
+                      "target": {
+                        "device": "mock"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/invalid_argument"
+          },
+          "403": {
+            "description": "`forbidden` Host または Origin を確認してください。\n\n`mock_disabled` 起動設定でこの系統の mock が許可されていません。",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "examples": {
+                  "forbidden": {
+                    "value": {
+                      "code": "forbidden",
+                      "detail": "Host または Origin を確認してください。",
+                      "status": 403,
+                      "title": "接続元が許可されていません",
+                      "type": "urn:iota:forbidden"
+                    }
+                  },
+                  "mock_disabled": {
+                    "value": {
+                      "code": "mock_disabled",
+                      "detail": "起動設定でこの系統の mock が許可されていません。",
+                      "status": 403,
+                      "title": "模擬機器の利用が無効です",
+                      "type": "urn:iota:mock_disabled"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "405": {
+            "$ref": "#/components/responses/method_not_allowed"
+          },
+          "409": {
+            "description": "`already_connected` 別の接続を開始するには先に切断してください。",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "examples": {
+                  "already_connected": {
+                    "value": {
+                      "code": "already_connected",
+                      "detail": "別の接続を開始するには先に切断してください。",
+                      "status": 409,
+                      "title": "機器は接続済みです",
+                      "type": "urn:iota:already_connected"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "413": {
+            "$ref": "#/components/responses/payload_too_large"
+          },
+          "415": {
+            "$ref": "#/components/responses/unsupported_media_type"
+          },
+          "500": {
+            "$ref": "#/components/responses/internal"
+          },
+          "503": {
+            "description": "`shutting_down` サーバーは終了処理中です。\n\n`device_error` 機器の状態と診断ログを確認してください。",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "examples": {
+                  "device_error": {
+                    "value": {
+                      "code": "device_error",
+                      "detail": "機器の状態と診断ログを確認してください。",
+                      "status": 503,
+                      "title": "機器の処理に失敗しました",
+                      "type": "urn:iota:device_error"
+                    }
+                  },
+                  "shutting_down": {
+                    "value": {
+                      "code": "shutting_down",
+                      "detail": "サーバーは終了処理中です。",
+                      "status": 503,
+                      "title": "サーバーは終了処理中です",
+                      "type": "urn:iota:shutting_down"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "その他のエラー。未知の code でも HTTP ステータスと詳細を保持する。",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/input/disconnect": {
+      "post": {
+        "tags": [
+          "input"
+        ],
+        "summary": "入力機器を解放する",
+        "description": "全予約を取り消し、ニュートラルへの復帰を試みて切断する。映像・音声は停止しない。未接続でも成功し、直前の異常表示を消す。",
+        "operationId": "input_disconnect",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Empty"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "入力機器を解放する。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InputStatus"
+                },
+                "examples": {
+                  "released": {
+                    "value": {
+                      "capabilities": null,
+                      "error": null,
+                      "pending_commands": 0,
+                      "state": null,
+                      "status": "disconnected",
+                      "target": null
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/invalid_argument"
+          },
+          "403": {
+            "$ref": "#/components/responses/forbidden"
+          },
+          "405": {
+            "$ref": "#/components/responses/method_not_allowed"
+          },
+          "413": {
+            "$ref": "#/components/responses/payload_too_large"
+          },
+          "415": {
+            "$ref": "#/components/responses/unsupported_media_type"
+          },
+          "500": {
+            "$ref": "#/components/responses/internal"
+          },
+          "503": {
+            "description": "`shutting_down` サーバーは終了処理中です。\n\n`device_error` 機器の状態と診断ログを確認してください。",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "examples": {
+                  "device_error": {
+                    "value": {
+                      "code": "device_error",
+                      "detail": "機器の状態と診断ログを確認してください。",
+                      "status": 503,
+                      "title": "機器の処理に失敗しました",
+                      "type": "urn:iota:device_error"
+                    }
+                  },
+                  "shutting_down": {
+                    "value": {
+                      "code": "shutting_down",
+                      "detail": "サーバーは終了処理中です。",
+                      "status": 503,
+                      "title": "サーバーは終了処理中です",
+                      "type": "urn:iota:shutting_down"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "その他のエラー。未知の code でも HTTP ステータスと詳細を保持する。",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/input/dispatch": {
+      "post": {
+        "tags": [
+          "input"
+        ],
+        "summary": "操作列を予約して ID を受け取る",
+        "description": "各行で patch（差分）か replace（全置換）を指定する。全行に at_us を指定する絶対列と、開始からの offset_us を使う相対列は混在できない。hold_us は押下などの非中立要素だけの解除を予約する。未対応操作や予約枠不足があれば全体を拒否する。受付後の通信切断で予約は消えない。 受付後すぐに request_id と開始予定時刻を返す。完了の確認は input/poll を使う。",
+        "operationId": "input_dispatch",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Sequence"
+              },
+              "examples": {
+                "timed_press": {
+                  "value": {
+                    "commands": [
+                      {
+                        "hold_us": 80000,
+                        "patch": {
+                          "press": [
+                            "A"
+                          ]
+                        }
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "操作列を予約して ID を受け取る。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Receipt"
+                },
+                "examples": {
+                  "accepted": {
+                    "value": {
+                      "request_id": "b16b6f51c9c14d45bfc960f463a61cc0-r17",
+                      "start_us": 5000000
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`invalid_argument` 本文・引数・値の組み合わせが不正です。\n\n`command_limit_exceeded` 展開後の命令数が要求上限または予約総容量を超えます。操作列を短くしてください。",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "examples": {
+                  "command_limit_exceeded": {
+                    "value": {
+                      "code": "command_limit_exceeded",
+                      "detail": "展開後の命令数が要求上限または予約総容量を超えます。操作列を短くしてください。",
+                      "status": 400,
+                      "title": "命令数の上限を超えています",
+                      "type": "urn:iota:command_limit_exceeded"
+                    }
+                  },
+                  "invalid_argument": {
+                    "value": {
+                      "code": "invalid_argument",
+                      "detail": "本文・引数・値の組み合わせが不正です。",
+                      "status": 400,
+                      "title": "引数が不正です",
+                      "type": "urn:iota:invalid_argument"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/forbidden"
+          },
+          "405": {
+            "$ref": "#/components/responses/method_not_allowed"
+          },
+          "409": {
+            "description": "`unsupported_input` 接続機器の対応機能を status の input.capabilities で確認してください。\n\n`disconnected` 機器が未接続、または処理中に切断されました。\n\n`queue_full` 展開後の命令が予約の空き枠に収まりません。",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "examples": {
+                  "disconnected": {
+                    "value": {
+                      "code": "disconnected",
+                      "detail": "機器が未接続、または処理中に切断されました。",
+                      "status": 409,
+                      "title": "機器が接続されていません",
+                      "type": "urn:iota:disconnected"
+                    }
+                  },
+                  "queue_full": {
+                    "value": {
+                      "code": "queue_full",
+                      "detail": "展開後の命令が予約の空き枠に収まりません。",
+                      "status": 409,
+                      "title": "入力予約の空きが不足しています",
+                      "type": "urn:iota:queue_full"
+                    }
+                  },
+                  "unsupported_input": {
+                    "value": {
+                      "code": "unsupported_input",
+                      "detail": "接続機器の対応機能を status の input.capabilities で確認してください。",
+                      "status": 409,
+                      "title": "接続機器が入力に対応していません",
+                      "type": "urn:iota:unsupported_input"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "413": {
+            "$ref": "#/components/responses/payload_too_large"
+          },
+          "415": {
+            "$ref": "#/components/responses/unsupported_media_type"
+          },
+          "500": {
+            "$ref": "#/components/responses/internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/shutting_down"
+          },
+          "default": {
+            "description": "その他のエラー。未知の code でも HTTP ステータスと詳細を保持する。",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/input/list": {
+      "post": {
+        "tags": [
+          "input"
+        ],
+        "summary": "シリアルポートを列挙する",
+        "description": "ポートを開かずに候補を返す。VID や PID からファームウェアは判定しない。mock_available が true なら模擬入力にも接続できる。",
+        "operationId": "input_list",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Empty"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "シリアルポートを列挙する。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ports"
+                },
+                "examples": {
+                  "usb": {
+                    "value": {
+                      "devices": [
+                        {
+                          "name": "USB Serial Port",
+                          "pid": "6001",
+                          "port": "COM3",
+                          "vid": "0403"
+                        }
+                      ],
+                      "mock_available": false
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/invalid_argument"
+          },
+          "403": {
+            "$ref": "#/components/responses/forbidden"
+          },
+          "405": {
+            "$ref": "#/components/responses/method_not_allowed"
+          },
+          "413": {
+            "$ref": "#/components/responses/payload_too_large"
+          },
+          "415": {
+            "$ref": "#/components/responses/unsupported_media_type"
+          },
+          "500": {
+            "$ref": "#/components/responses/internal"
+          },
+          "503": {
+            "description": "`shutting_down` サーバーは終了処理中です。\n\n`enumeration_timeout` 機器の列挙待ちが上限に達しました。\n\n`device_error` 機器の状態と診断ログを確認してください。",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "examples": {
+                  "device_error": {
+                    "value": {
+                      "code": "device_error",
+                      "detail": "機器の状態と診断ログを確認してください。",
+                      "status": 503,
+                      "title": "機器の処理に失敗しました",
+                      "type": "urn:iota:device_error"
+                    }
+                  },
+                  "enumeration_timeout": {
+                    "value": {
+                      "code": "enumeration_timeout",
+                      "detail": "機器の列挙待ちが上限に達しました。",
+                      "status": 503,
+                      "title": "機器列挙の待機時間を超えました",
+                      "type": "urn:iota:enumeration_timeout"
+                    }
+                  },
+                  "shutting_down": {
+                    "value": {
+                      "code": "shutting_down",
+                      "detail": "サーバーは終了処理中です。",
+                      "status": 503,
+                      "title": "サーバーは終了処理中です",
+                      "type": "urn:iota:shutting_down"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "その他のエラー。未知の code でも HTTP ステータスと詳細を保持する。",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/input/poll": {
+      "post": {
+        "tags": [
+          "input"
+        ],
+        "summary": "操作の進捗または完了結果を取得する",
+        "description": "dispatch の request_id を指定する。既定は即時応答。待機時間が満了した場合もその時点の結果を返す。終了結果は完了順に limits.history 件まで保持する。",
+        "operationId": "input_poll",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Poll"
+              },
+              "examples": {
+                "wait": {
+                  "value": {
+                    "request_id": "b16b6f51c9c14d45bfc960f463a61cc0-r17",
+                    "wait_us": 220000
+                  }
+                }
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "操作の進捗または完了結果を取得する。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Result"
+                },
+                "examples": {
+                  "cancelled": {
+                    "value": {
+                      "reason": {
+                        "code": "cancel",
+                        "detail": "この要求の予約を取り消しました"
+                      },
+                      "request_id": "b16b6f51c9c14d45bfc960f463a61cc0-r17",
+                      "sent": 1,
+                      "sent_us": [
+                        5000120
+                      ],
+                      "start_us": 5000000,
+                      "status": "cancelled",
+                      "total": 2
+                    }
+                  },
+                  "completed": {
+                    "value": {
+                      "reason": null,
+                      "request_id": "b16b6f51c9c14d45bfc960f463a61cc0-r17",
+                      "sent": 2,
+                      "sent_us": [
+                        5000120,
+                        5080040
+                      ],
+                      "start_us": 5000000,
+                      "status": "completed",
+                      "total": 2
+                    }
+                  },
+                  "failed": {
+                    "value": {
+                      "reason": {
+                        "code": "write_failed",
+                        "detail": "書き込みに失敗しました"
+                      },
+                      "request_id": "b16b6f51c9c14d45bfc960f463a61cc0-r17",
+                      "sent": 1,
+                      "sent_us": [
+                        5000120
+                      ],
+                      "start_us": 5000000,
+                      "status": "failed",
+                      "total": 2
+                    }
+                  },
+                  "running": {
+                    "value": {
+                      "reason": null,
+                      "request_id": "b16b6f51c9c14d45bfc960f463a61cc0-r17",
+                      "sent": 1,
+                      "sent_us": [
+                        5000120
+                      ],
+                      "start_us": 5000000,
+                      "status": "running",
+                      "total": 2
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/invalid_argument"
+          },
+          "403": {
+            "$ref": "#/components/responses/forbidden"
+          },
+          "404": {
+            "description": "`request_not_found` 未登録、保持件数の範囲外、同期完了済み、または以前の起動の操作 ID です。",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "examples": {
+                  "request_not_found": {
+                    "value": {
+                      "code": "request_not_found",
+                      "detail": "未登録、保持件数の範囲外、同期完了済み、または以前の起動の操作 ID です。",
+                      "status": 404,
+                      "title": "非同期要求が見つかりません",
+                      "type": "urn:iota:request_not_found"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "405": {
+            "$ref": "#/components/responses/method_not_allowed"
+          },
+          "413": {
+            "$ref": "#/components/responses/payload_too_large"
+          },
+          "415": {
+            "$ref": "#/components/responses/unsupported_media_type"
+          },
+          "500": {
+            "$ref": "#/components/responses/internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/shutting_down"
+          },
+          "default": {
+            "description": "その他のエラー。未知の code でも HTTP ステータスと詳細を保持する。",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/input/status": {
+      "post": {
+        "tags": [
+          "input"
+        ],
+        "summary": "現在の入力と残りの命令数を確認する",
+        "description": "status は接続状態。target は実効速度を含む再接続用引数。state.buttons は押下中のボタンを示す。利用可能な操作は capabilities で確認する。未接続時は state と capabilities が null になる。",
+        "operationId": "input_status",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Empty"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "現在の入力と残りの命令数を確認する。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InputStatus"
+                },
+                "examples": {
+                  "disconnected": {
+                    "value": {
+                      "capabilities": null,
+                      "error": null,
+                      "pending_commands": 0,
+                      "state": null,
+                      "status": "disconnected",
+                      "target": null
+                    }
+                  },
+                  "mock": {
+                    "value": {
+                      "capabilities": {
+                        "buttons": [
+                          "A",
+                          "B",
+                          "CAPTURE",
+                          "HOME",
+                          "L",
+                          "LS",
+                          "MINUS",
+                          "PLUS",
+                          "R",
+                          "RS",
+                          "SELECT",
+                          "START",
+                          "X",
+                          "Y",
+                          "ZL",
+                          "ZR"
+                        ],
+                        "dpad": true,
+                        "sticks": [
+                          "left",
+                          "right"
+                        ],
+                        "touch": {
+                          "height": 240,
+                          "width": 320
+                        }
+                      },
+                      "error": null,
+                      "pending_commands": 0,
+                      "state": {
+                        "buttons": [],
+                        "dpad": "CENTER",
+                        "left": [
+                          0,
+                          0
+                        ],
+                        "right": [
+                          0,
+                          0
+                        ],
+                        "touch": []
+                      },
+                      "status": "connected",
+                      "target": {
+                        "device": "mock"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/invalid_argument"
+          },
+          "403": {
+            "$ref": "#/components/responses/forbidden"
+          },
+          "405": {
+            "$ref": "#/components/responses/method_not_allowed"
+          },
+          "413": {
+            "$ref": "#/components/responses/payload_too_large"
+          },
+          "415": {
+            "$ref": "#/components/responses/unsupported_media_type"
+          },
+          "500": {
+            "$ref": "#/components/responses/internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/shutting_down"
+          },
+          "default": {
+            "description": "その他のエラー。未知の code でも HTTP ステータスと詳細を保持する。",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/input/stop": {
+      "post": {
+        "tags": [
+          "input"
+        ],
+        "summary": "全入力を解除して全予約を取り消す",
+        "description": "全解除と全取消の間にほかの入力を挟まない。停止後も新しい要求を受け付ける。",
+        "operationId": "input_stop",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Empty"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "全入力を解除して全予約を取り消す。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Cancelled"
+                },
+                "examples": {
+                  "released": {
+                    "value": {
+                      "cancelled": 1
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/invalid_argument"
+          },
+          "403": {
+            "$ref": "#/components/responses/forbidden"
+          },
+          "405": {
+            "$ref": "#/components/responses/method_not_allowed"
+          },
+          "413": {
+            "$ref": "#/components/responses/payload_too_large"
+          },
+          "415": {
+            "$ref": "#/components/responses/unsupported_media_type"
+          },
+          "500": {
+            "$ref": "#/components/responses/internal"
+          },
+          "503": {
+            "description": "`shutting_down` サーバーは終了処理中です。\n\n`device_error` 機器の状態と診断ログを確認してください。",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "examples": {
+                  "device_error": {
+                    "value": {
+                      "code": "device_error",
+                      "detail": "機器の状態と診断ログを確認してください。",
+                      "status": 503,
+                      "title": "機器の処理に失敗しました",
+                      "type": "urn:iota:device_error"
+                    }
+                  },
+                  "shutting_down": {
+                    "value": {
+                      "code": "shutting_down",
+                      "detail": "サーバーは終了処理中です。",
+                      "status": 503,
+                      "title": "サーバーは終了処理中です",
+                      "type": "urn:iota:shutting_down"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "その他のエラー。未知の code でも HTTP ステータスと詳細を保持する。",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/status": {
+      "post": {
+        "tags": [
+          "server"
+        ],
+        "summary": "全機器と設定上限を確認する",
+        "description": "各機器の状態と記録障害を確認する。instance_id が変わった場合は以前の予約 ID と接続世代を破棄する。mcp は省略時の撮影寸法、limits.max_captures は最終画像を含む枠数の上限。",
+        "operationId": "status",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Empty"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "全機器と設定上限を確認する。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Status"
+                },
+                "examples": {
+                  "disconnected": {
+                    "value": {
+                      "audio": {
+                        "device": null,
+                        "error": null,
+                        "format": null,
+                        "status": "disconnected"
+                      },
+                      "input": {
+                        "capabilities": null,
+                        "error": null,
+                        "pending_commands": 0,
+                        "state": null,
+                        "status": "disconnected",
+                        "target": null
+                      },
+                      "instance_id": "b16b6f51c9c14d45bfc960f463a61cc0",
+                      "limits": {
+                        "history": 10000,
+                        "max_captures": 32,
+                        "max_commands": 1024,
+                        "max_pending_commands": 16384,
+                        "max_wait_us": 30000000
+                      },
+                      "mcp": {
+                        "default_max_height": 480,
+                        "default_max_width": 640
+                      },
+                      "recording_errors": {},
+                      "version": "1.0.0",
+                      "video": {
+                        "device": null,
+                        "error": null,
+                        "format": null,
+                        "status": "disconnected"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/invalid_argument"
+          },
+          "403": {
+            "$ref": "#/components/responses/forbidden"
+          },
+          "405": {
+            "$ref": "#/components/responses/method_not_allowed"
+          },
+          "413": {
+            "$ref": "#/components/responses/payload_too_large"
+          },
+          "415": {
+            "$ref": "#/components/responses/unsupported_media_type"
+          },
+          "500": {
+            "$ref": "#/components/responses/internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/shutting_down"
+          },
+          "default": {
+            "description": "その他のエラー。未知の code でも HTTP ステータスと詳細を保持する。",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/video/connect": {
+      "post": {
+        "tags": [
+          "video"
+        ],
+        "summary": "映像の取得を開始する",
+        "description": "list の device で指定する。接続中の切り替えには先に disconnect を呼ぶ。異常終了後の接続は明示的にやり直す。",
+        "operationId": "video_connect",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Device"
+              },
+              "examples": {
+                "mock": {
+                  "value": {
+                    "device": "mock"
+                  }
+                }
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "映像の取得を開始する。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VideoStatus"
+                },
+                "examples": {
+                  "mock": {
+                    "value": {
+                      "device": "mock",
+                      "error": null,
+                      "format": {
+                        "fps": 60,
+                        "generation": "b16b6f51c9c14d45bfc960f463a61cc0-g7",
+                        "height": 1080,
+                        "pixel_format": "bgr24",
+                        "width": 1920
+                      },
+                      "status": "connected"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/invalid_argument"
+          },
+          "403": {
+            "description": "`forbidden` Host または Origin を確認してください。\n\n`mock_disabled` 起動設定でこの系統の mock が許可されていません。",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "examples": {
+                  "forbidden": {
+                    "value": {
+                      "code": "forbidden",
+                      "detail": "Host または Origin を確認してください。",
+                      "status": 403,
+                      "title": "接続元が許可されていません",
+                      "type": "urn:iota:forbidden"
+                    }
+                  },
+                  "mock_disabled": {
+                    "value": {
+                      "code": "mock_disabled",
+                      "detail": "起動設定でこの系統の mock が許可されていません。",
+                      "status": 403,
+                      "title": "模擬機器の利用が無効です",
+                      "type": "urn:iota:mock_disabled"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "405": {
+            "$ref": "#/components/responses/method_not_allowed"
+          },
+          "409": {
+            "description": "`already_connected` 別の接続を開始するには先に切断してください。\n\n`disconnected` 機器が未接続、または処理中に切断されました。\n\n`device_releasing` 前の取得元を解放中です。状態を確認してください。",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "examples": {
+                  "already_connected": {
+                    "value": {
+                      "code": "already_connected",
+                      "detail": "別の接続を開始するには先に切断してください。",
+                      "status": 409,
+                      "title": "機器は接続済みです",
+                      "type": "urn:iota:already_connected"
+                    }
+                  },
+                  "device_releasing": {
+                    "value": {
+                      "code": "device_releasing",
+                      "detail": "前の取得元を解放中です。状態を確認してください。",
+                      "status": 409,
+                      "title": "機器を解放中です",
+                      "type": "urn:iota:device_releasing"
+                    }
+                  },
+                  "disconnected": {
+                    "value": {
+                      "code": "disconnected",
+                      "detail": "機器が未接続、または処理中に切断されました。",
+                      "status": 409,
+                      "title": "機器が接続されていません",
+                      "type": "urn:iota:disconnected"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "413": {
+            "$ref": "#/components/responses/payload_too_large"
+          },
+          "415": {
+            "$ref": "#/components/responses/unsupported_media_type"
+          },
+          "500": {
+            "$ref": "#/components/responses/internal"
+          },
+          "503": {
+            "description": "`shutting_down` サーバーは終了処理中です。\n\n`device_error` 機器の状態と診断ログを確認してください。",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "examples": {
+                  "device_error": {
+                    "value": {
+                      "code": "device_error",
+                      "detail": "機器の状態と診断ログを確認してください。",
+                      "status": 503,
+                      "title": "機器の処理に失敗しました",
+                      "type": "urn:iota:device_error"
+                    }
+                  },
+                  "shutting_down": {
+                    "value": {
+                      "code": "shutting_down",
+                      "detail": "サーバーは終了処理中です。",
+                      "status": 503,
+                      "title": "サーバーは終了処理中です",
+                      "type": "urn:iota:shutting_down"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "その他のエラー。未知の code でも HTTP ステータスと詳細を保持する。",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/video/disconnect": {
+      "post": {
+        "tags": [
+          "video"
+        ],
+        "summary": "映像の取得と配信を停止する",
+        "description": "指定系統のストリームを終了する。同じ Ponkan の別系統が取得中なら機器の接続を維持する。\n成功時は対象世代の切断結果を返す。解放待ちで取得側が失敗を報告した場合は device_error、期限を超えた場合は release_timeout。最新の接続状態は status で確認する。",
+        "operationId": "video_disconnect",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Empty"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "映像の取得と配信を停止する。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VideoStatus"
+                },
+                "examples": {
+                  "released": {
+                    "value": {
+                      "device": null,
+                      "error": null,
+                      "format": null,
+                      "status": "disconnected"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/invalid_argument"
+          },
+          "403": {
+            "$ref": "#/components/responses/forbidden"
+          },
+          "405": {
+            "$ref": "#/components/responses/method_not_allowed"
+          },
+          "413": {
+            "$ref": "#/components/responses/payload_too_large"
+          },
+          "415": {
+            "$ref": "#/components/responses/unsupported_media_type"
+          },
+          "500": {
+            "$ref": "#/components/responses/internal"
+          },
+          "503": {
+            "description": "`shutting_down` サーバーは終了処理中です。\n\n`release_timeout` 機器の解放待ちが上限に達しました。\n\n`device_error` 機器の状態と診断ログを確認してください。",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "examples": {
+                  "device_error": {
+                    "value": {
+                      "code": "device_error",
+                      "detail": "機器の状態と診断ログを確認してください。",
+                      "status": 503,
+                      "title": "機器の処理に失敗しました",
+                      "type": "urn:iota:device_error"
+                    }
+                  },
+                  "release_timeout": {
+                    "value": {
+                      "code": "release_timeout",
+                      "detail": "機器の解放待ちが上限に達しました。",
+                      "status": 503,
+                      "title": "機器解放の待機時間を超えました",
+                      "type": "urn:iota:release_timeout"
+                    }
+                  },
+                  "shutting_down": {
+                    "value": {
+                      "code": "shutting_down",
+                      "detail": "サーバーは終了処理中です。",
+                      "status": 503,
+                      "title": "サーバーは終了処理中です",
+                      "type": "urn:iota:shutting_down"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "その他のエラー。未知の code でも HTTP ステータスと詳細を保持する。",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/video/format": {
+      "post": {
+        "tags": [
+          "video"
+        ],
+        "summary": "映像の形式と接続世代を取得する",
+        "description": "配信開始前に形式を確認し、generation の値を video/stream のクエリーに渡す。",
+        "operationId": "video_format",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Empty"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "映像の形式と接続世代を取得する。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Video"
+                },
+                "examples": {
+                  "mock": {
+                    "value": {
+                      "fps": 60,
+                      "generation": "b16b6f51c9c14d45bfc960f463a61cc0-g7",
+                      "height": 1080,
+                      "pixel_format": "bgr24",
+                      "width": 1920
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/invalid_argument"
+          },
+          "403": {
+            "$ref": "#/components/responses/forbidden"
+          },
+          "405": {
+            "$ref": "#/components/responses/method_not_allowed"
+          },
+          "409": {
+            "description": "`disconnected` 機器が未接続、または処理中に切断されました。",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "examples": {
+                  "disconnected": {
+                    "value": {
+                      "code": "disconnected",
+                      "detail": "機器が未接続、または処理中に切断されました。",
+                      "status": 409,
+                      "title": "機器が接続されていません",
+                      "type": "urn:iota:disconnected"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "413": {
+            "$ref": "#/components/responses/payload_too_large"
+          },
+          "415": {
+            "$ref": "#/components/responses/unsupported_media_type"
+          },
+          "500": {
+            "$ref": "#/components/responses/internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/shutting_down"
+          },
+          "default": {
+            "description": "その他のエラー。未知の code でも HTTP ステータスと詳細を保持する。",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/video/list": {
+      "post": {
+        "tags": [
+          "video"
+        ],
+        "summary": "映像の取得元を列挙する",
+        "description": "機器名と接続用の device を返す。warnings があれば候補が一部欠けている場合がある。",
+        "operationId": "video_list",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Empty"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "映像の取得元を列挙する。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Devices"
+                },
+                "examples": {
+                  "mock": {
+                    "value": {
+                      "devices": [
+                        {
+                          "device": "mock",
+                          "name": "mock"
+                        }
+                      ],
+                      "warnings": []
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/invalid_argument"
+          },
+          "403": {
+            "$ref": "#/components/responses/forbidden"
+          },
+          "405": {
+            "$ref": "#/components/responses/method_not_allowed"
+          },
+          "413": {
+            "$ref": "#/components/responses/payload_too_large"
+          },
+          "415": {
+            "$ref": "#/components/responses/unsupported_media_type"
+          },
+          "500": {
+            "$ref": "#/components/responses/internal"
+          },
+          "503": {
+            "description": "`shutting_down` サーバーは終了処理中です。\n\n`enumeration_timeout` 機器の列挙待ちが上限に達しました。\n\n`device_error` 機器の状態と診断ログを確認してください。",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "examples": {
+                  "device_error": {
+                    "value": {
+                      "code": "device_error",
+                      "detail": "機器の状態と診断ログを確認してください。",
+                      "status": 503,
+                      "title": "機器の処理に失敗しました",
+                      "type": "urn:iota:device_error"
+                    }
+                  },
+                  "enumeration_timeout": {
+                    "value": {
+                      "code": "enumeration_timeout",
+                      "detail": "機器の列挙待ちが上限に達しました。",
+                      "status": 503,
+                      "title": "機器列挙の待機時間を超えました",
+                      "type": "urn:iota:enumeration_timeout"
+                    }
+                  },
+                  "shutting_down": {
+                    "value": {
+                      "code": "shutting_down",
+                      "detail": "サーバーは終了処理中です。",
+                      "status": 503,
+                      "title": "サーバーは終了処理中です",
+                      "type": "urn:iota:shutting_down"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "その他のエラー。未知の code でも HTTP ステータスと詳細を保持する。",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/video/observe": {
+      "post": {
+        "tags": [
+          "video"
+        ],
+        "summary": "最新の静止画を取得する",
+        "description": "両方省略または wait_us: 0 のみなら即時に最新画像を返す。wait_us 単独の正値では要求時刻より後、after_us 指定時はその値より後の最新画像を待つ。後者の待機時間は省略時 limits.max_wait_us、0 なら即時判定。寸法指定があれば縦横比を保って縮小する。raw は行末の余白がない BGR24。応答ヘッダーに実際の寸法、取得時刻、接続世代を返す。",
+        "operationId": "video_observe",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Observe"
+              },
+              "examples": {
+                "after_input": {
+                  "value": {
+                    "after_us": 5080040,
+                    "format": "raw",
+                    "max_width": 640,
+                    "wait_us": 100000
+                  }
+                },
+                "latest": {
+                  "value": {}
+                }
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "最新の静止画を取得する。",
+            "headers": {
+              "X-Iota-At-Us": {
+                "$ref": "#/components/headers/At-Us"
+              },
+              "X-Iota-Generation": {
+                "$ref": "#/components/headers/Generation"
+              },
+              "X-Iota-Height": {
+                "$ref": "#/components/headers/Height"
+              },
+              "X-Iota-Width": {
+                "$ref": "#/components/headers/Width"
+              }
+            },
+            "content": {
+              "image/png": {
+                "schema": {
+                  "$ref": "#/components/schemas/Binary"
+                }
+              },
+              "application/octet-stream": {
+                "schema": {
+                  "$ref": "#/components/schemas/Binary"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/invalid_argument"
+          },
+          "403": {
+            "$ref": "#/components/responses/forbidden"
+          },
+          "405": {
+            "$ref": "#/components/responses/method_not_allowed"
+          },
+          "409": {
+            "description": "`disconnected` 機器が未接続、または処理中に切断されました。\n\n`no_frame` 接続後まだ画像が届いていません。\n\n`frame_not_ready` 指定時刻より後の画像を待機時間内に取得できませんでした。",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "examples": {
+                  "disconnected": {
+                    "value": {
+                      "code": "disconnected",
+                      "detail": "機器が未接続、または処理中に切断されました。",
+                      "status": 409,
+                      "title": "機器が接続されていません",
+                      "type": "urn:iota:disconnected"
+                    }
+                  },
+                  "frame_not_ready": {
+                    "value": {
+                      "code": "frame_not_ready",
+                      "detail": "指定時刻より後の画像を待機時間内に取得できませんでした。",
+                      "status": 409,
+                      "title": "観測条件を満たす画像がありません",
+                      "type": "urn:iota:frame_not_ready"
+                    }
+                  },
+                  "no_frame": {
+                    "value": {
+                      "code": "no_frame",
+                      "detail": "接続後まだ画像が届いていません。",
+                      "status": 409,
+                      "title": "画像がまだ届いていません",
+                      "type": "urn:iota:no_frame"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "413": {
+            "$ref": "#/components/responses/payload_too_large"
+          },
+          "415": {
+            "$ref": "#/components/responses/unsupported_media_type"
+          },
+          "500": {
+            "$ref": "#/components/responses/internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/shutting_down"
+          },
+          "default": {
+            "description": "その他のエラー。未知の code でも HTTP ステータスと詳細を保持する。",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/video/status": {
+      "post": {
+        "tags": [
+          "video"
+        ],
+        "summary": "映像の接続状態を確認する",
+        "description": "status で接続中・利用可能・解放中・異常・未接続を区別する。取得停止中は format が null になり、異常の詳細は error に残る。",
+        "operationId": "video_status",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Empty"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "映像の接続状態を確認する。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VideoStatus"
+                },
+                "examples": {
+                  "mock": {
+                    "value": {
+                      "device": "mock",
+                      "error": null,
+                      "format": {
+                        "fps": 60,
+                        "generation": "b16b6f51c9c14d45bfc960f463a61cc0-g7",
+                        "height": 1080,
+                        "pixel_format": "bgr24",
+                        "width": 1920
+                      },
+                      "status": "connected"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/invalid_argument"
+          },
+          "403": {
+            "$ref": "#/components/responses/forbidden"
+          },
+          "405": {
+            "$ref": "#/components/responses/method_not_allowed"
+          },
+          "413": {
+            "$ref": "#/components/responses/payload_too_large"
+          },
+          "415": {
+            "$ref": "#/components/responses/unsupported_media_type"
+          },
+          "500": {
+            "$ref": "#/components/responses/internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/shutting_down"
+          },
+          "default": {
+            "description": "その他のエラー。未知の code でも HTTP ステータスと詳細を保持する。",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/video/stream": {
+      "get": {
+        "tags": [
+          "video"
+        ],
+        "summary": "映像の連続配信を受け取る",
+        "description": "左上から行順に BGR24 を送る。1 枚は width × height × 3 バイト。送信中の画像が完了したら、最新の未送信画像を選ぶ。 本文にヘッダーや時刻は付かない。本文を一括取得せずストリーミング受信を使う。HTTP チャンク境界はデータの区切りと一致しない。途切れた末尾の不完全なデータは捨て、再接続時に形式を確認し直す。",
+        "operationId": "video_stream",
+        "parameters": [
+          {
+            "name": "generation",
+            "in": "query",
+            "description": "format で得た値を URL エンコードして指定する。省略時は接続時点の世代。",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "連続配信を受け取る。",
+            "headers": {
+              "X-Iota-Generation": {
+                "$ref": "#/components/headers/Generation"
+              }
+            },
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "$ref": "#/components/schemas/Binary"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/invalid_argument"
+          },
+          "403": {
+            "$ref": "#/components/responses/forbidden"
+          },
+          "405": {
+            "$ref": "#/components/responses/method_not_allowed"
+          },
+          "409": {
+            "description": "`disconnected` 機器が未接続、または処理中に切断されました。\n\n`format_changed` 異なる接続世代です。形式を取得し直してください。",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "examples": {
+                  "disconnected": {
+                    "value": {
+                      "code": "disconnected",
+                      "detail": "機器が未接続、または処理中に切断されました。",
+                      "status": 409,
+                      "title": "機器が接続されていません",
+                      "type": "urn:iota:disconnected"
+                    }
+                  },
+                  "format_changed": {
+                    "value": {
+                      "code": "format_changed",
+                      "detail": "異なる接続世代です。形式を取得し直してください。",
+                      "status": 409,
+                      "title": "配信の世代が変わりました",
+                      "type": "urn:iota:format_changed"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/shutting_down"
+          },
+          "default": {
+            "description": "その他のエラー。未知の code でも HTTP ステータスと詳細を保持する。",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "tags": [
+    {
+      "name": "server",
+      "description": "起動状態と QPC 時計"
+    },
+    {
+      "name": "input",
+      "description": "機器の接続と入力予約"
+    },
+    {
+      "name": "video",
+      "description": "映像機器、静止画と連続配信"
+    },
+    {
+      "name": "audio",
+      "description": "録音機器と PCM 配信"
+    }
+  ],
+  "components": {
+    "schemas": {
+      "Audio": {
+        "properties": {
+          "channels": {
+            "format": "uint16",
+            "maximum": 65535,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "generation": {
+            "description": "取得元の接続世代。再接続やサーバー再起動で変わる不透明な文字列。",
+            "minLength": 1,
+            "type": "string"
+          },
+          "rate": {
+            "description": "サンプリング周波数（Hz）。小数の場合がある。",
+            "exclusiveMinimum": 0,
+            "format": "double",
+            "type": "number"
+          },
+          "sample": {
+            "enum": [
+              "u8",
+              "s16le",
+              "s24le",
+              "s32le",
+              "f32le",
+              "f64le"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "generation",
+          "rate",
+          "channels",
+          "sample"
+        ],
+        "type": "object"
+      },
+      "AudioStatus": {
+        "properties": {
+          "device": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "error": {
+            "description": "解放中も異常を保持する。failed では原因を確認してから明示的に再接続する。",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "format": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Audio"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "status": {
+            "$ref": "#/components/schemas/MediaStatus",
+            "description": "connected のときだけ format がある。connecting と releasing では処理完了を待つ。"
+          }
+        },
+        "required": [
+          "device",
+          "status",
+          "error",
+          "format"
+        ],
+        "type": "object"
+      },
+      "Binary": {
+        "format": "binary",
+        "type": "string"
+      },
+      "Button": {
+        "enum": [
+          "A",
+          "B",
+          "CAPTURE",
+          "HOME",
+          "L",
+          "LS",
+          "MINUS",
+          "PLUS",
+          "R",
+          "RS",
+          "SELECT",
+          "START",
+          "X",
+          "Y",
+          "ZL",
+          "ZR"
+        ],
+        "type": "string"
+      },
+      "Cancel": {
+        "additionalProperties": false,
+        "properties": {
+          "request_id": {
+            "description": "dispatch が返した request_id をそのまま渡す。再起動後は無効。",
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "request_id"
+        ],
+        "type": "object"
+      },
+      "Cancelled": {
+        "properties": {
+          "cancelled": {
+            "description": "取り消した要求数。",
+            "format": "uint",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "cancelled"
+        ],
+        "type": "object"
+      },
+      "Capabilities": {
+        "properties": {
+          "buttons": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "dpad": {
+            "type": "boolean"
+          },
+          "sticks": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          },
+          "touch": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TouchSize"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "buttons",
+          "dpad",
+          "sticks",
+          "touch"
+        ],
+        "type": "object"
+      },
+      "Clock": {
+        "properties": {
+          "clock": {
+            "const": "QPC",
+            "type": "string"
+          },
+          "now_us": {
+            "format": "int64",
+            "maximum": 9223372036854775807,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "clock",
+          "now_us"
+        ],
+        "type": "object"
+      },
+      "DetectedDevice": {
+        "properties": {
+          "device": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "device",
+          "name"
+        ],
+        "type": "object"
+      },
+      "Device": {
+        "additionalProperties": false,
+        "properties": {
+          "device": {
+            "description": "list の device をそのまま指定する。",
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "device"
+        ],
+        "type": "object"
+      },
+      "Devices": {
+        "properties": {
+          "devices": {
+            "items": {
+              "$ref": "#/components/schemas/DetectedDevice"
+            },
+            "type": "array"
+          },
+          "warnings": {
+            "description": "取得元の一部を列挙できなかった場合の診断。空配列なら警告なし。",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "devices",
+          "warnings"
+        ],
+        "type": "object"
+      },
+      "Empty": {
+        "additionalProperties": false,
+        "type": "object"
+      },
+      "Full": {
+        "additionalProperties": false,
+        "properties": {
+          "buttons": {
+            "items": {
+              "$ref": "#/components/schemas/Button"
+            },
+            "type": "array",
+            "uniqueItems": true
+          },
+          "dpad": {
+            "enum": [
+              "UP",
+              "UP_RIGHT",
+              "RIGHT",
+              "DOWN_RIGHT",
+              "DOWN",
+              "DOWN_LEFT",
+              "LEFT",
+              "UP_LEFT",
+              "CENTER"
+            ],
+            "type": "string"
+          },
+          "left": {
+            "items": {
+              "format": "int8",
+              "maximum": 100,
+              "minimum": -100,
+              "type": "integer"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          },
+          "right": {
+            "items": {
+              "format": "int8",
+              "maximum": 100,
+              "minimum": -100,
+              "type": "integer"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          },
+          "touch": {
+            "anyOf": [
+              {
+                "items": {
+                  "format": "uint16",
+                  "maximum": 65535,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "maxItems": 0,
+                "type": "array"
+              },
+              {
+                "items": {
+                  "type": "integer"
+                },
+                "maxItems": 2,
+                "minItems": 2,
+                "prefixItems": [
+                  {
+                    "format": "uint16",
+                    "maximum": 319,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  {
+                    "format": "uint16",
+                    "maximum": 239,
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                ],
+                "type": "array"
+              }
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "ImageFormat": {
+        "enum": [
+          "png",
+          "raw"
+        ],
+        "type": "string"
+      },
+      "InputConnect": {
+        "anyOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "baud_rate": {
+                "default": 9600,
+                "enum": [
+                  9600
+                ],
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "port": {
+                "description": "COM1～COM65535。先頭ゼロなし。",
+                "not": {
+                  "pattern": "[^A-Z0-9]"
+                },
+                "pattern": "^COM([1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5])$",
+                "type": "string"
+              },
+              "protocol": {
+                "const": "ch552",
+                "type": "string"
+              }
+            },
+            "required": [
+              "protocol",
+              "port"
+            ],
+            "title": "Ch552Input",
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "baud_rate": {
+                "default": 9600,
+                "enum": [
+                  9600,
+                  19200,
+                  38400,
+                  57600,
+                  115200
+                ],
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "port": {
+                "description": "COM1～COM65535。先頭ゼロなし。",
+                "not": {
+                  "pattern": "[^A-Z0-9]"
+                },
+                "pattern": "^COM([1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5])$",
+                "type": "string"
+              },
+              "protocol": {
+                "const": "pokecon",
+                "type": "string"
+              }
+            },
+            "required": [
+              "protocol",
+              "port"
+            ],
+            "title": "PokeConInput",
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "baud_rate": {
+                "default": 115200,
+                "enum": [
+                  9600,
+                  19200,
+                  57600,
+                  115200
+                ],
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "port": {
+                "description": "COM1～COM65535。先頭ゼロなし。",
+                "not": {
+                  "pattern": "[^A-Z0-9]"
+                },
+                "pattern": "^COM([1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5])$",
+                "type": "string"
+              },
+              "protocol": {
+                "const": "3ds",
+                "type": "string"
+              }
+            },
+            "required": [
+              "protocol",
+              "port"
+            ],
+            "title": "ThreeDsInput",
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "device": {
+                "const": "mock",
+                "type": "string"
+              }
+            },
+            "required": [
+              "device"
+            ],
+            "title": "MockInput",
+            "type": "object"
+          }
+        ]
+      },
+      "InputConnection": {
+        "enum": [
+          "disconnected",
+          "connected",
+          "failed"
+        ],
+        "type": "string"
+      },
+      "InputProgress": {
+        "enum": [
+          "pending",
+          "running",
+          "completed",
+          "cancelled",
+          "failed"
+        ],
+        "type": "string"
+      },
+      "InputStatus": {
+        "properties": {
+          "capabilities": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Capabilities"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "pending_commands": {
+            "description": "全要求の未送信基本命令数。",
+            "format": "uint",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "state": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/State"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "status": {
+            "$ref": "#/components/schemas/InputConnection"
+          },
+          "target": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/InputTarget"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "接続中の実効設定。切断後の input/connect に再利用できる。"
+          }
+        },
+        "required": [
+          "status",
+          "capabilities",
+          "target",
+          "state",
+          "error",
+          "pending_commands"
+        ],
+        "type": "object"
+      },
+      "InputTarget": {
+        "anyOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "baud_rate": {
+                "enum": [
+                  9600
+                ],
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "port": {
+                "description": "COM1～COM65535。先頭ゼロなし。",
+                "not": {
+                  "pattern": "[^A-Z0-9]"
+                },
+                "pattern": "^COM([1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5])$",
+                "type": "string"
+              },
+              "protocol": {
+                "const": "ch552",
+                "type": "string"
+              }
+            },
+            "required": [
+              "protocol",
+              "port",
+              "baud_rate"
+            ],
+            "title": "Ch552Target",
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "baud_rate": {
+                "enum": [
+                  9600,
+                  19200,
+                  38400,
+                  57600,
+                  115200
+                ],
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "port": {
+                "description": "COM1～COM65535。先頭ゼロなし。",
+                "not": {
+                  "pattern": "[^A-Z0-9]"
+                },
+                "pattern": "^COM([1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5])$",
+                "type": "string"
+              },
+              "protocol": {
+                "const": "pokecon",
+                "type": "string"
+              }
+            },
+            "required": [
+              "protocol",
+              "port",
+              "baud_rate"
+            ],
+            "title": "PokeConTarget",
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "baud_rate": {
+                "enum": [
+                  9600,
+                  19200,
+                  57600,
+                  115200
+                ],
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "port": {
+                "description": "COM1～COM65535。先頭ゼロなし。",
+                "not": {
+                  "pattern": "[^A-Z0-9]"
+                },
+                "pattern": "^COM([1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5])$",
+                "type": "string"
+              },
+              "protocol": {
+                "const": "3ds",
+                "type": "string"
+              }
+            },
+            "required": [
+              "protocol",
+              "port",
+              "baud_rate"
+            ],
+            "title": "ThreeDsTarget",
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "device": {
+                "const": "mock",
+                "type": "string"
+              }
+            },
+            "required": [
+              "device"
+            ],
+            "title": "MockTarget",
+            "type": "object"
+          }
+        ]
+      },
+      "Limits": {
+        "properties": {
+          "history": {
+            "format": "uint",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "max_captures": {
+            "format": "uint",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "max_commands": {
+            "format": "uint",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "max_pending_commands": {
+            "format": "uint",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "max_wait_us": {
+            "format": "int64",
+            "maximum": 9223372036854775807,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "max_commands",
+          "max_pending_commands",
+          "max_wait_us",
+          "max_captures",
+          "history"
+        ],
+        "type": "object"
+      },
+      "McpDefaults": {
+        "properties": {
+          "default_max_height": {
+            "format": "uint32",
+            "maximum": 4294967295,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "default_max_width": {
+            "format": "uint32",
+            "maximum": 4294967295,
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "default_max_width",
+          "default_max_height"
+        ],
+        "type": "object"
+      },
+      "MediaStatus": {
+        "enum": [
+          "disconnected",
+          "connecting",
+          "connected",
+          "releasing",
+          "failed"
+        ],
+        "type": "string"
+      },
+      "Observe": {
+        "additionalProperties": false,
+        "properties": {
+          "after_us": {
+            "description": "この QPC 時刻（µs）を厳密に超えた画像を待つ。",
+            "format": "int64",
+            "maximum": 9223372036854775807,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "format": {
+            "$ref": "#/components/schemas/ImageFormat",
+            "default": "png"
+          },
+          "max_height": {
+            "description": "この観測だけの上限ピクセル数。縦横比を保ち、拡大しない。",
+            "format": "uint32",
+            "maximum": 4294967295,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "max_width": {
+            "description": "この観測だけの上限ピクセル数。縦横比を保ち、拡大しない。",
+            "format": "uint32",
+            "maximum": 4294967295,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "wait_us": {
+            "description": "最大待機時間（µs）。status の limits.max_wait_us 以下。0 は即時判定。単独の正値では要求時刻より後の画像を待つ。",
+            "format": "int64",
+            "maximum": 9223372036854775807,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "Patch": {
+        "additionalProperties": false,
+        "allOf": [
+          {
+            "anyOf": [
+              {
+                "properties": {
+                  "press": {
+                    "minItems": 1
+                  }
+                },
+                "required": [
+                  "press"
+                ]
+              },
+              {
+                "properties": {
+                  "release": {
+                    "minItems": 1
+                  }
+                },
+                "required": [
+                  "release"
+                ]
+              },
+              {
+                "required": [
+                  "dpad"
+                ]
+              },
+              {
+                "required": [
+                  "left"
+                ]
+              },
+              {
+                "required": [
+                  "right"
+                ]
+              },
+              {
+                "required": [
+                  "touch"
+                ]
+              }
+            ]
+          }
+        ],
+        "properties": {
+          "dpad": {
+            "enum": [
+              "UP",
+              "UP_RIGHT",
+              "RIGHT",
+              "DOWN_RIGHT",
+              "DOWN",
+              "DOWN_LEFT",
+              "LEFT",
+              "UP_LEFT",
+              "CENTER"
+            ],
+            "type": "string"
+          },
+          "left": {
+            "items": {
+              "format": "int8",
+              "maximum": 100,
+              "minimum": -100,
+              "type": "integer"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          },
+          "press": {
+            "items": {
+              "$ref": "#/components/schemas/Button"
+            },
+            "type": "array",
+            "uniqueItems": true
+          },
+          "release": {
+            "items": {
+              "$ref": "#/components/schemas/Button"
+            },
+            "type": "array",
+            "uniqueItems": true
+          },
+          "right": {
+            "items": {
+              "format": "int8",
+              "maximum": 100,
+              "minimum": -100,
+              "type": "integer"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          },
+          "touch": {
+            "anyOf": [
+              {
+                "items": {
+                  "format": "uint16",
+                  "maximum": 65535,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "maxItems": 0,
+                "type": "array"
+              },
+              {
+                "items": {
+                  "type": "integer"
+                },
+                "maxItems": 2,
+                "minItems": 2,
+                "prefixItems": [
+                  {
+                    "format": "uint16",
+                    "maximum": 319,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  {
+                    "format": "uint16",
+                    "maximum": 239,
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                ],
+                "type": "array"
+              }
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "PatchRow": {
+        "additionalProperties": false,
+        "not": {
+          "required": [
+            "at_us",
+            "offset_us"
+          ]
+        },
+        "properties": {
+          "at_us": {
+            "description": "絶対 QPC 時刻（µs）。使う場合は全行に指定し、offset_us は省く。",
+            "format": "int64",
+            "maximum": 9223372036854775807,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "hold_us": {
+            "description": "予定時刻からの保持時間。非中立の指定だけを解除する。",
+            "format": "int64",
+            "maximum": 9223372036854775807,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "offset_us": {
+            "description": "開始予定からの経過時間（µs）。相対列で省略すると 0。",
+            "format": "int64",
+            "maximum": 9223372036854775807,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "patch": {
+            "$ref": "#/components/schemas/Patch",
+            "description": "指定した要素だけを変更する。"
+          }
+        },
+        "required": [
+          "patch"
+        ],
+        "type": "object"
+      },
+      "Poll": {
+        "additionalProperties": false,
+        "properties": {
+          "request_id": {
+            "description": "dispatch が返した request_id をそのまま渡す。再起動後は無効。",
+            "minLength": 1,
+            "type": "string"
+          },
+          "wait_us": {
+            "default": 0,
+            "description": "最大待機時間（µs）。status の limits.max_wait_us 以下。0 は即時判定。",
+            "format": "int64",
+            "maximum": 9223372036854775807,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "request_id"
+        ],
+        "type": "object"
+      },
+      "Port": {
+        "properties": {
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "pid": {
+            "pattern": "^[0-9A-F]{4}$",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "port": {
+            "description": "COM1～COM65535。先頭ゼロなし。",
+            "not": {
+              "pattern": "[^A-Z0-9]"
+            },
+            "pattern": "^COM([1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5])$",
+            "type": "string"
+          },
+          "vid": {
+            "pattern": "^[0-9A-F]{4}$",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "port",
+          "name",
+          "vid",
+          "pid"
+        ],
+        "type": "object"
+      },
+      "Ports": {
+        "properties": {
+          "devices": {
+            "items": {
+              "$ref": "#/components/schemas/Port"
+            },
+            "type": "array"
+          },
+          "mock_available": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "devices",
+          "mock_available"
+        ],
+        "type": "object"
+      },
+      "Problem": {
+        "properties": {
+          "code": {
+            "description": "問題の種類を表す短い識別子。未知の値も失敗として扱い、操作を自動再送しない。",
+            "minLength": 1,
+            "type": "string"
+          },
+          "detail": {
+            "type": "string"
+          },
+          "pointer": {
+            "description": "問題のある項目を示す JSON Pointer。特定できない場合は省略。",
+            "examples": [
+              "/commands/0/patch/left/0"
+            ],
+            "type": "string"
+          },
+          "status": {
+            "format": "uint16",
+            "maximum": 599,
+            "minimum": 400,
+            "type": "integer"
+          },
+          "title": {
+            "type": "string"
+          },
+          "type": {
+            "format": "uri",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "title",
+          "status",
+          "code",
+          "detail"
+        ],
+        "type": "object"
+      },
+      "Reason": {
+        "properties": {
+          "code": {
+            "description": "終了理由。未知の値でも status と sent から実行結果を判断する。",
+            "minLength": 1,
+            "type": "string"
+          },
+          "detail": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "detail"
+        ],
+        "type": "object"
+      },
+      "Receipt": {
+        "properties": {
+          "request_id": {
+            "description": "操作ごとに発行される不透明な文字列。照会と個別取消に使えるのは dispatch の要求だけ。",
+            "minLength": 1,
+            "type": "string"
+          },
+          "start_us": {
+            "description": "操作列の開始予定 QPC 時刻（µs）。",
+            "format": "int64",
+            "maximum": 9223372036854775807,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "request_id",
+          "start_us"
+        ],
+        "type": "object"
+      },
+      "ReplaceRow": {
+        "additionalProperties": false,
+        "not": {
+          "required": [
+            "at_us",
+            "offset_us"
+          ]
+        },
+        "properties": {
+          "at_us": {
+            "description": "絶対 QPC 時刻（µs）。使う場合は全行に指定し、offset_us は省く。",
+            "format": "int64",
+            "maximum": 9223372036854775807,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "hold_us": {
+            "description": "予定時刻からの保持時間。非中立の指定だけを解除する。",
+            "format": "int64",
+            "maximum": 9223372036854775807,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "offset_us": {
+            "description": "開始予定からの経過時間（µs）。相対列で省略すると 0。",
+            "format": "int64",
+            "maximum": 9223372036854775807,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "replace": {
+            "$ref": "#/components/schemas/Full",
+            "description": "省略した要素は中立に戻す。空オブジェクトで全解除。未実行の予約は残る。"
+          }
+        },
+        "required": [
+          "replace"
+        ],
+        "type": "object"
+      },
+      "Result": {
+        "properties": {
+          "reason": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Reason"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "request_id": {
+            "description": "操作ごとに発行される不透明な文字列。照会と個別取消に使えるのは dispatch の要求だけ。",
+            "minLength": 1,
+            "type": "string"
+          },
+          "sent": {
+            "description": "送信が成功した命令数。",
+            "format": "uint",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "sent_us": {
+            "description": "送信成功分の PC 側送信開始時刻を送信順に並べた配列。ゲーム機側の反映時刻は含まない。",
+            "items": {
+              "format": "int64",
+              "maximum": 9223372036854775807,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": "array"
+          },
+          "start_us": {
+            "description": "受付時に確定した操作列の開始予定時刻。最初の実送信時刻とは区別する。",
+            "format": "int64",
+            "maximum": 9223372036854775807,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "status": {
+            "$ref": "#/components/schemas/InputProgress"
+          },
+          "total": {
+            "description": "展開後の基本命令数。",
+            "format": "uint",
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "request_id",
+          "start_us",
+          "status",
+          "total",
+          "sent",
+          "sent_us",
+          "reason"
+        ],
+        "type": "object"
+      },
+      "Row": {
+        "anyOf": [
+          {
+            "$ref": "#/components/schemas/PatchRow"
+          },
+          {
+            "$ref": "#/components/schemas/ReplaceRow"
+          }
+        ]
+      },
+      "Sequence": {
+        "additionalProperties": false,
+        "properties": {
+          "commands": {
+            "description": "全行で at_us を指定するか全行で省略する。時刻が同じなら配列順。各行は patch か replace の一方だけ。",
+            "items": {
+              "$ref": "#/components/schemas/Row"
+            },
+            "minItems": 1,
+            "type": "array"
+          },
+          "start_us": {
+            "description": "開始予定の QPC 時刻（µs）。省略時は相対列なら受付時刻、絶対列なら最小の at_us。絶対列ではその最小値以前に限る。",
+            "format": "int64",
+            "maximum": 9223372036854775807,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "commands"
+        ],
+        "type": "object"
+      },
+      "State": {
+        "additionalProperties": false,
+        "properties": {
+          "buttons": {
+            "items": {
+              "$ref": "#/components/schemas/Button"
+            },
+            "type": "array",
+            "uniqueItems": true
+          },
+          "dpad": {
+            "enum": [
+              "UP",
+              "UP_RIGHT",
+              "RIGHT",
+              "DOWN_RIGHT",
+              "DOWN",
+              "DOWN_LEFT",
+              "LEFT",
+              "UP_LEFT",
+              "CENTER"
+            ],
+            "type": "string"
+          },
+          "left": {
+            "items": {
+              "format": "int8",
+              "maximum": 100,
+              "minimum": -100,
+              "type": "integer"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          },
+          "right": {
+            "items": {
+              "format": "int8",
+              "maximum": 100,
+              "minimum": -100,
+              "type": "integer"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          },
+          "touch": {
+            "anyOf": [
+              {
+                "items": {
+                  "format": "uint16",
+                  "maximum": 65535,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "maxItems": 0,
+                "type": "array"
+              },
+              {
+                "items": {
+                  "type": "integer"
+                },
+                "maxItems": 2,
+                "minItems": 2,
+                "prefixItems": [
+                  {
+                    "format": "uint16",
+                    "maximum": 319,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  {
+                    "format": "uint16",
+                    "maximum": 239,
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                ],
+                "type": "array"
+              }
+            ]
+          }
+        },
+        "required": [
+          "buttons",
+          "dpad",
+          "left",
+          "right"
+        ],
+        "type": "object"
+      },
+      "Status": {
+        "properties": {
+          "audio": {
+            "$ref": "#/components/schemas/AudioStatus"
+          },
+          "input": {
+            "$ref": "#/components/schemas/InputStatus"
+          },
+          "instance_id": {
+            "description": "起動ごとに変わるサーバー識別子。",
+            "minLength": 1,
+            "type": "string"
+          },
+          "limits": {
+            "$ref": "#/components/schemas/Limits"
+          },
+          "mcp": {
+            "$ref": "#/components/schemas/McpDefaults",
+            "description": "MCP で寸法を省略した辺にだけ適用する既定値。個別の要求で上書き可能。"
+          },
+          "recording_errors": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "記録を停止した出力先ごとのエラー。復旧には再起動が必要。",
+            "type": "object"
+          },
+          "version": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "video": {
+            "$ref": "#/components/schemas/VideoStatus"
+          }
+        },
+        "required": [
+          "version",
+          "instance_id",
+          "input",
+          "video",
+          "audio",
+          "limits",
+          "mcp",
+          "recording_errors"
+        ],
+        "type": "object"
+      },
+      "TouchSize": {
+        "properties": {
+          "height": {
+            "format": "uint16",
+            "maximum": 65535,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "width": {
+            "format": "uint16",
+            "maximum": 65535,
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "width",
+          "height"
+        ],
+        "type": "object"
+      },
+      "Video": {
+        "properties": {
+          "fps": {
+            "description": "公称 FPS。一定周期の送信は保証しない。",
+            "exclusiveMinimum": 0,
+            "format": "double",
+            "type": "number"
+          },
+          "generation": {
+            "description": "取得元の接続世代。再接続やサーバー再起動で変わる不透明な文字列。",
+            "minLength": 1,
+            "type": "string"
+          },
+          "height": {
+            "format": "uint32",
+            "maximum": 4294967295,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "pixel_format": {
+            "enum": [
+              "bgr24"
+            ],
+            "type": "string"
+          },
+          "width": {
+            "format": "uint32",
+            "maximum": 4294967295,
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "generation",
+          "width",
+          "height",
+          "fps",
+          "pixel_format"
+        ],
+        "type": "object"
+      },
+      "VideoStatus": {
+        "properties": {
+          "device": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "error": {
+            "description": "解放中も異常を保持する。failed では原因を確認してから明示的に再接続する。",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "format": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Video"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "status": {
+            "$ref": "#/components/schemas/MediaStatus",
+            "description": "connected のときだけ format がある。connecting と releasing では処理完了を待つ。"
+          }
+        },
+        "required": [
+          "device",
+          "status",
+          "error",
+          "format"
+        ],
+        "type": "object"
+      }
+    },
+    "responses": {
+      "forbidden": {
+        "description": "`forbidden` Host または Origin を確認してください。",
+        "content": {
+          "application/problem+json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem"
+            },
+            "examples": {
+              "forbidden": {
+                "value": {
+                  "code": "forbidden",
+                  "detail": "Host または Origin を確認してください。",
+                  "status": 403,
+                  "title": "接続元が許可されていません",
+                  "type": "urn:iota:forbidden"
+                }
+              }
+            }
+          }
+        }
+      },
+      "internal": {
+        "description": "`internal` 内部処理に失敗しました。",
+        "content": {
+          "application/problem+json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem"
+            },
+            "examples": {
+              "internal": {
+                "value": {
+                  "code": "internal",
+                  "detail": "内部処理に失敗しました。",
+                  "status": 500,
+                  "title": "内部エラーが発生しました",
+                  "type": "urn:iota:internal"
+                }
+              }
+            }
+          }
+        }
+      },
+      "invalid_argument": {
+        "description": "`invalid_argument` 本文・引数・値の組み合わせが不正です。",
+        "content": {
+          "application/problem+json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem"
+            },
+            "examples": {
+              "invalid_argument": {
+                "value": {
+                  "code": "invalid_argument",
+                  "detail": "本文・引数・値の組み合わせが不正です。",
+                  "status": 400,
+                  "title": "引数が不正です",
+                  "type": "urn:iota:invalid_argument"
+                }
+              }
+            }
+          }
+        }
+      },
+      "method_not_allowed": {
+        "description": "`method_not_allowed` HTTP メソッドが異なります。",
+        "content": {
+          "application/problem+json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem"
+            },
+            "examples": {
+              "method_not_allowed": {
+                "value": {
+                  "code": "method_not_allowed",
+                  "detail": "HTTP メソッドが異なります。",
+                  "status": 405,
+                  "title": "HTTP メソッドが許可されていません",
+                  "type": "urn:iota:method_not_allowed"
+                }
+              }
+            }
+          }
+        }
+      },
+      "payload_too_large": {
+        "description": "`payload_too_large` 要求本文の上限は 4 MiB です。",
+        "content": {
+          "application/problem+json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem"
+            },
+            "examples": {
+              "payload_too_large": {
+                "value": {
+                  "code": "payload_too_large",
+                  "detail": "要求本文の上限は 4 MiB です。",
+                  "status": 413,
+                  "title": "要求本文が大きすぎます",
+                  "type": "urn:iota:payload_too_large"
+                }
+              }
+            }
+          }
+        }
+      },
+      "shutting_down": {
+        "description": "`shutting_down` サーバーは終了処理中です。",
+        "content": {
+          "application/problem+json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem"
+            },
+            "examples": {
+              "shutting_down": {
+                "value": {
+                  "code": "shutting_down",
+                  "detail": "サーバーは終了処理中です。",
+                  "status": 503,
+                  "title": "サーバーは終了処理中です",
+                  "type": "urn:iota:shutting_down"
+                }
+              }
+            }
+          }
+        }
+      },
+      "unsupported_media_type": {
+        "description": "`unsupported_media_type` Content-Type に application/json を指定してください。",
+        "content": {
+          "application/problem+json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem"
+            },
+            "examples": {
+              "unsupported_media_type": {
+                "value": {
+                  "code": "unsupported_media_type",
+                  "detail": "Content-Type に application/json を指定してください。",
+                  "status": 415,
+                  "title": "要求のメディア型が不正です",
+                  "type": "urn:iota:unsupported_media_type"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "headers": {
+      "At-Us": {
+        "required": true,
+        "schema": {
+          "$ref": "#/components/schemas/Clock/properties/now_us"
+        }
+      },
+      "Generation": {
+        "required": true,
+        "schema": {
+          "$ref": "#/components/schemas/Video/properties/generation"
+        }
+      },
+      "Height": {
+        "required": true,
+        "schema": {
+          "$ref": "#/components/schemas/Video/properties/height"
+        }
+      },
+      "Width": {
+        "required": true,
+        "schema": {
+          "$ref": "#/components/schemas/Video/properties/width"
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,3479 @@
+[
+  {
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": true,
+      "readOnlyHint": false
+    },
+    "description": "短い操作を同期実行し、終了を確認してから最新画像を撮る。途中撮影なしの正常完了は画像だけを返す。詳細結果がある場合は isError が false でも input.status と input.sent を確認する。途中取消では解除予約も消えるため status で押下を確認する。新しいフレームは待たない。画面が変わらなくても同じ操作を繰り返さず、まず observe で確認する。途中撮影は capture_offsets_us に開始予定からの経過時間を重複なく昇順で指定する。自動解除を含む最後の送信予定より前に限る。入力取消・失敗時は未着手の途中枠を飛ばし、最終撮影を試みる。欠落した枠は captures で示す。撮影失敗でも操作は継続する。応答が途切れても自動再送しない。長い操作や途中で取り消したい操作には dispatch を使う。\ncommands は空でない操作列。各行は patch（差分）か replace（全置換）の一方。A を100ms押す例 {\"commands\":[{\"patch\":{\"press\":[\"A\"]},\"hold_us\":100000}]}。同時押しで保持時間が同じなら一つの press にまとめる。保持時間が違う場合は同時刻の別行にして順に送る。{\"patch\":{\"release\":[\"A\"],\"press\":[\"B\"]}} で A を離し B を押す。同じ行で同じボタンを重複指定しない。{\"replace\":{\"buttons\":[\"X\"]}} は X だけを押し、{\"replace\":{}} は全解除。予約は残る。\n時刻・時間は整数マイクロ秒。小数点・指数は使わずゼロは 0。相対列では start_us（省略時は受付時刻）からの offset_us を各行に指定する。省略は 0、前の命令からの待ち時間ではない。絶対列では全行に clock と同じ QPC の at_us を指定し、offset_us を使わない。開始は最小の at_us。start_us でそれ以前の時刻にもできる。過去の予定はすぐ実行する。\nhold_us はその行の予定時刻からの保持時間。押下、中心以外の方向・スティック、接触だけを一度に解除する。解除だけの行には付けない。途中で押し直しても解除される。省略すると上書きまで保持する。sent と total は自動解除を含む送信命令数。\nleft/right は [x,y] 各 -100～100、右と下が正。touch は下画面左上から [0～319,0～239]、[] で離す。対応ボタンとタッチの有無は status の input.capabilities で確認。未対応の指定は列全体を送信前に拒否する。command_limit_exceeded は自動解除を含めて列を短くする。queue_full は予約の空きを待ち、予定時刻を見直す。",
+    "inputSchema": {
+      "$defs": {
+        "Button": {
+          "enum": [
+            "A",
+            "B",
+            "CAPTURE",
+            "HOME",
+            "L",
+            "LS",
+            "MINUS",
+            "PLUS",
+            "R",
+            "RS",
+            "SELECT",
+            "START",
+            "X",
+            "Y",
+            "ZL",
+            "ZR"
+          ],
+          "type": "string"
+        },
+        "Full": {
+          "additionalProperties": false,
+          "properties": {
+            "buttons": {
+              "items": {
+                "$ref": "#/$defs/Button"
+              },
+              "type": "array",
+              "uniqueItems": true
+            },
+            "dpad": {
+              "enum": [
+                "UP",
+                "UP_RIGHT",
+                "RIGHT",
+                "DOWN_RIGHT",
+                "DOWN",
+                "DOWN_LEFT",
+                "LEFT",
+                "UP_LEFT",
+                "CENTER"
+              ],
+              "type": "string"
+            },
+            "left": {
+              "items": {
+                "format": "int8",
+                "maximum": 100,
+                "minimum": -100,
+                "type": "integer"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            },
+            "right": {
+              "items": {
+                "format": "int8",
+                "maximum": 100,
+                "minimum": -100,
+                "type": "integer"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            },
+            "touch": {
+              "anyOf": [
+                {
+                  "items": {
+                    "format": "uint16",
+                    "maximum": 65535,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "maxItems": 0,
+                  "type": "array"
+                },
+                {
+                  "items": {
+                    "type": "integer"
+                  },
+                  "maxItems": 2,
+                  "minItems": 2,
+                  "prefixItems": [
+                    {
+                      "format": "uint16",
+                      "maximum": 319,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    {
+                      "format": "uint16",
+                      "maximum": 239,
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  ],
+                  "type": "array"
+                }
+              ]
+            }
+          },
+          "type": "object"
+        },
+        "Patch": {
+          "additionalProperties": false,
+          "allOf": [
+            {
+              "anyOf": [
+                {
+                  "properties": {
+                    "press": {
+                      "minItems": 1
+                    }
+                  },
+                  "required": [
+                    "press"
+                  ]
+                },
+                {
+                  "properties": {
+                    "release": {
+                      "minItems": 1
+                    }
+                  },
+                  "required": [
+                    "release"
+                  ]
+                },
+                {
+                  "required": [
+                    "dpad"
+                  ]
+                },
+                {
+                  "required": [
+                    "left"
+                  ]
+                },
+                {
+                  "required": [
+                    "right"
+                  ]
+                },
+                {
+                  "required": [
+                    "touch"
+                  ]
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "dpad": {
+              "enum": [
+                "UP",
+                "UP_RIGHT",
+                "RIGHT",
+                "DOWN_RIGHT",
+                "DOWN",
+                "DOWN_LEFT",
+                "LEFT",
+                "UP_LEFT",
+                "CENTER"
+              ],
+              "type": "string"
+            },
+            "left": {
+              "items": {
+                "format": "int8",
+                "maximum": 100,
+                "minimum": -100,
+                "type": "integer"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            },
+            "press": {
+              "items": {
+                "$ref": "#/$defs/Button"
+              },
+              "type": "array",
+              "uniqueItems": true
+            },
+            "release": {
+              "items": {
+                "$ref": "#/$defs/Button"
+              },
+              "type": "array",
+              "uniqueItems": true
+            },
+            "right": {
+              "items": {
+                "format": "int8",
+                "maximum": 100,
+                "minimum": -100,
+                "type": "integer"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            },
+            "touch": {
+              "anyOf": [
+                {
+                  "items": {
+                    "format": "uint16",
+                    "maximum": 65535,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "maxItems": 0,
+                  "type": "array"
+                },
+                {
+                  "items": {
+                    "type": "integer"
+                  },
+                  "maxItems": 2,
+                  "minItems": 2,
+                  "prefixItems": [
+                    {
+                      "format": "uint16",
+                      "maximum": 319,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    {
+                      "format": "uint16",
+                      "maximum": 239,
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  ],
+                  "type": "array"
+                }
+              ]
+            }
+          },
+          "type": "object"
+        },
+        "PatchRow": {
+          "additionalProperties": false,
+          "not": {
+            "required": [
+              "at_us",
+              "offset_us"
+            ]
+          },
+          "properties": {
+            "at_us": {
+              "description": "絶対 QPC 時刻（µs）。使う場合は全行に指定し、offset_us は省く。",
+              "format": "int64",
+              "maximum": 9223372036854775807,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "hold_us": {
+              "description": "予定時刻からの保持時間。非中立の指定だけを解除する。",
+              "format": "int64",
+              "maximum": 9223372036854775807,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "offset_us": {
+              "description": "開始予定からの経過時間（µs）。相対列で省略すると 0。",
+              "format": "int64",
+              "maximum": 9223372036854775807,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "patch": {
+              "$ref": "#/$defs/Patch",
+              "description": "指定した要素だけを変更する。"
+            }
+          },
+          "required": [
+            "patch"
+          ],
+          "type": "object"
+        },
+        "ReplaceRow": {
+          "additionalProperties": false,
+          "not": {
+            "required": [
+              "at_us",
+              "offset_us"
+            ]
+          },
+          "properties": {
+            "at_us": {
+              "description": "絶対 QPC 時刻（µs）。使う場合は全行に指定し、offset_us は省く。",
+              "format": "int64",
+              "maximum": 9223372036854775807,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "hold_us": {
+              "description": "予定時刻からの保持時間。非中立の指定だけを解除する。",
+              "format": "int64",
+              "maximum": 9223372036854775807,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "offset_us": {
+              "description": "開始予定からの経過時間（µs）。相対列で省略すると 0。",
+              "format": "int64",
+              "maximum": 9223372036854775807,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "replace": {
+              "$ref": "#/$defs/Full",
+              "description": "省略した要素は中立に戻す。空オブジェクトで全解除。未実行の予約は残る。"
+            }
+          },
+          "required": [
+            "replace"
+          ],
+          "type": "object"
+        },
+        "Row": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PatchRow"
+            },
+            {
+              "$ref": "#/$defs/ReplaceRow"
+            }
+          ]
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "capture_offsets_us": {
+          "description": "開始からの経過時間（µs）を重複なく昇順で指定。hold_us の自動解除を含む最後の送信予定より前に限る。最終画像を含め status.limits.max_captures 枚まで。",
+          "items": {
+            "format": "int64",
+            "maximum": 9223372036854775807,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array",
+          "uniqueItems": true
+        },
+        "commands": {
+          "description": "全行で at_us を指定するか全行で省略する。時刻が同じなら配列順。各行は patch か replace の一方だけ。",
+          "items": {
+            "$ref": "#/$defs/Row"
+          },
+          "minItems": 1,
+          "type": "array"
+        },
+        "max_height": {
+          "description": "この観測だけの上限ピクセル数。省略した辺は status の mcp の既定値を使い、縦横比を保って縮小する。",
+          "format": "uint32",
+          "maximum": 4294967295,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "max_width": {
+          "description": "この観測だけの上限ピクセル数。省略した辺は status の mcp の既定値を使い、縦横比を保って縮小する。",
+          "format": "uint32",
+          "maximum": 4294967295,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "start_us": {
+          "description": "開始予定の QPC 時刻（µs）。省略時は相対列なら受付時刻、絶対列なら最小の at_us。絶対列ではその最小値以前に限る。",
+          "format": "int64",
+          "maximum": 9223372036854775807,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "commands"
+      ],
+      "type": "object"
+    },
+    "name": "act_and_observe"
+  },
+  {
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": true,
+      "readOnlyHint": false
+    },
+    "description": "dispatch の request_id で未送信命令だけを取り消す。完了済みなら既存の結果を返す。status と sent で取消の成否と送信済み件数を確認する。解除の予約も取り消すため、ボタン、方向、スティック、タッチが残り得る。status の input.state で確認する。全解除には stop を使う。",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "request_id": {
+          "description": "dispatch が返した request_id をそのまま渡す。再起動後は無効。",
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "request_id"
+      ],
+      "type": "object"
+    },
+    "name": "cancel",
+    "outputSchema": {
+      "$defs": {
+        "InputProgress": {
+          "enum": [
+            "pending",
+            "running",
+            "completed",
+            "cancelled",
+            "failed"
+          ],
+          "type": "string"
+        },
+        "Reason": {
+          "properties": {
+            "code": {
+              "description": "終了理由。未知の値でも status と sent から実行結果を判断する。",
+              "minLength": 1,
+              "type": "string"
+            },
+            "detail": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "code",
+            "detail"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "reason": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Reason"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "request_id": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "sent": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "status": {
+          "$ref": "#/$defs/InputProgress"
+        },
+        "total": {
+          "format": "uint",
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "request_id",
+        "status",
+        "total",
+        "sent",
+        "reason"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": true,
+      "readOnlyHint": false
+    },
+    "description": "全クライアントの全予約を取り消す。cancelled は取り消した要求数。現在の入力状態は維持し、予定されていた解除も消える。押下も解除する場合は stop を使う。",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "name": "cancel_all",
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "cancelled": {
+          "description": "取り消した要求数。",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "cancelled"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "description": "この PC の単調増加時計 QPC の現在値 now_us を整数マイクロ秒で返す。start_us、at_us や after_us と同じ基準。日時ではない。",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "name": "clock",
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "clock": {
+          "const": "QPC",
+          "type": "string"
+        },
+        "now_us": {
+          "format": "int64",
+          "maximum": 9223372036854775807,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "clock",
+        "now_us"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": true,
+      "readOnlyHint": false
+    },
+    "description": "未接続の系統を接続し、kind と接続状態を返す。入力は接続直後に全解除を送信するため、確認済みの port と protocol のみ指定する。baud_rate 省略時は 3ds が115200、他は9600。映像・音声は list_devices の device を渡す。模擬機器は設定で許可された場合のみ device に mock を指定。例は {\"kind\":\"input\",\"port\":\"COM8\",\"protocol\":\"ch552\"} と {\"kind\":\"video\",\"device\":\"mock\"}。例のポートを推測で使わない。接続先を変える場合は先に disconnect_device を使う。",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "not": {
+        "anyOf": [
+          {
+            "required": [
+              "port"
+            ]
+          },
+          {
+            "required": [
+              "protocol"
+            ]
+          },
+          {
+            "required": [
+              "baud_rate"
+            ]
+          }
+        ],
+        "required": [
+          "device"
+        ]
+      },
+      "oneOf": [
+        {
+          "anyOf": [
+            {
+              "properties": {
+                "baud_rate": {
+                  "default": 9600,
+                  "enum": [
+                    9600
+                  ],
+                  "format": "uint32",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "port": {
+                  "description": "COM1～COM65535。先頭ゼロなし。",
+                  "not": {
+                    "pattern": "[^A-Z0-9]"
+                  },
+                  "pattern": "^COM([1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5])$",
+                  "type": "string"
+                },
+                "protocol": {
+                  "const": "ch552",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "protocol",
+                "port"
+              ],
+              "title": "Ch552Input",
+              "type": "object"
+            },
+            {
+              "properties": {
+                "baud_rate": {
+                  "default": 9600,
+                  "enum": [
+                    9600,
+                    19200,
+                    38400,
+                    57600,
+                    115200
+                  ],
+                  "format": "uint32",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "port": {
+                  "description": "COM1～COM65535。先頭ゼロなし。",
+                  "not": {
+                    "pattern": "[^A-Z0-9]"
+                  },
+                  "pattern": "^COM([1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5])$",
+                  "type": "string"
+                },
+                "protocol": {
+                  "const": "pokecon",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "protocol",
+                "port"
+              ],
+              "title": "PokeConInput",
+              "type": "object"
+            },
+            {
+              "properties": {
+                "baud_rate": {
+                  "default": 115200,
+                  "enum": [
+                    9600,
+                    19200,
+                    57600,
+                    115200
+                  ],
+                  "format": "uint32",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "port": {
+                  "description": "COM1～COM65535。先頭ゼロなし。",
+                  "not": {
+                    "pattern": "[^A-Z0-9]"
+                  },
+                  "pattern": "^COM([1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5])$",
+                  "type": "string"
+                },
+                "protocol": {
+                  "const": "3ds",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "protocol",
+                "port"
+              ],
+              "title": "ThreeDsInput",
+              "type": "object"
+            },
+            {
+              "properties": {
+                "device": {
+                  "const": "mock",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "device"
+              ],
+              "title": "MockInput",
+              "type": "object"
+            }
+          ],
+          "properties": {
+            "kind": {
+              "const": "input",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "device": {
+              "description": "list の device をそのまま指定する。",
+              "minLength": 1,
+              "type": "string"
+            },
+            "kind": {
+              "const": "video",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "device"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "device": {
+              "description": "list の device をそのまま指定する。",
+              "minLength": 1,
+              "type": "string"
+            },
+            "kind": {
+              "const": "audio",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "device"
+          ],
+          "type": "object"
+        }
+      ],
+      "properties": {
+        "baud_rate": {
+          "enum": [
+            9600,
+            19200,
+            38400,
+            57600,
+            115200
+          ],
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "device": {
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "input",
+            "video",
+            "audio"
+          ],
+          "type": "string"
+        },
+        "port": {
+          "description": "COM1～COM65535。先頭ゼロなし。",
+          "not": {
+            "pattern": "[^A-Z0-9]"
+          },
+          "pattern": "^COM([1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5])$",
+          "type": "string"
+        },
+        "protocol": {
+          "enum": [
+            "ch552",
+            "pokecon",
+            "3ds"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "type": "object"
+    },
+    "name": "connect_device",
+    "outputSchema": {
+      "$defs": {
+        "Audio": {
+          "properties": {
+            "channels": {
+              "format": "uint16",
+              "maximum": 65535,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "generation": {
+              "description": "取得元の接続世代。再接続やサーバー再起動で変わる不透明な文字列。",
+              "minLength": 1,
+              "type": "string"
+            },
+            "rate": {
+              "description": "サンプリング周波数（Hz）。小数の場合がある。",
+              "exclusiveMinimum": 0,
+              "format": "double",
+              "type": "number"
+            },
+            "sample": {
+              "enum": [
+                "u8",
+                "s16le",
+                "s24le",
+                "s32le",
+                "f32le",
+                "f64le"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "generation",
+            "rate",
+            "channels",
+            "sample"
+          ],
+          "type": "object"
+        },
+        "AudioStatus": {
+          "properties": {
+            "device": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "error": {
+              "description": "解放中も異常を保持する。failed では原因を確認してから明示的に再接続する。",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "format": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Audio"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "status": {
+              "$ref": "#/$defs/MediaStatus",
+              "description": "connected のときだけ format がある。connecting と releasing では処理完了を待つ。"
+            }
+          },
+          "required": [
+            "device",
+            "status",
+            "error",
+            "format"
+          ],
+          "type": "object"
+        },
+        "Button": {
+          "enum": [
+            "A",
+            "B",
+            "CAPTURE",
+            "HOME",
+            "L",
+            "LS",
+            "MINUS",
+            "PLUS",
+            "R",
+            "RS",
+            "SELECT",
+            "START",
+            "X",
+            "Y",
+            "ZL",
+            "ZR"
+          ],
+          "type": "string"
+        },
+        "Capabilities": {
+          "properties": {
+            "buttons": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "dpad": {
+              "type": "boolean"
+            },
+            "sticks": {
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            },
+            "touch": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/TouchSize"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "buttons",
+            "dpad",
+            "sticks",
+            "touch"
+          ],
+          "type": "object"
+        },
+        "InputConnection": {
+          "enum": [
+            "disconnected",
+            "connected",
+            "failed"
+          ],
+          "type": "string"
+        },
+        "InputStatus": {
+          "properties": {
+            "capabilities": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Capabilities"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "error": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "pending_commands": {
+              "description": "全要求の未送信基本命令数。",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "state": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/State"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "status": {
+              "$ref": "#/$defs/InputConnection"
+            },
+            "target": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/InputTarget"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "接続中の実効設定。切断後の input/connect に再利用できる。"
+            }
+          },
+          "required": [
+            "status",
+            "capabilities",
+            "target",
+            "state",
+            "error",
+            "pending_commands"
+          ],
+          "type": "object"
+        },
+        "InputTarget": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "properties": {
+                "baud_rate": {
+                  "enum": [
+                    9600
+                  ],
+                  "format": "uint32",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "port": {
+                  "description": "COM1～COM65535。先頭ゼロなし。",
+                  "not": {
+                    "pattern": "[^A-Z0-9]"
+                  },
+                  "pattern": "^COM([1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5])$",
+                  "type": "string"
+                },
+                "protocol": {
+                  "const": "ch552",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "protocol",
+                "port",
+                "baud_rate"
+              ],
+              "title": "Ch552Target",
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "baud_rate": {
+                  "enum": [
+                    9600,
+                    19200,
+                    38400,
+                    57600,
+                    115200
+                  ],
+                  "format": "uint32",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "port": {
+                  "description": "COM1～COM65535。先頭ゼロなし。",
+                  "not": {
+                    "pattern": "[^A-Z0-9]"
+                  },
+                  "pattern": "^COM([1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5])$",
+                  "type": "string"
+                },
+                "protocol": {
+                  "const": "pokecon",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "protocol",
+                "port",
+                "baud_rate"
+              ],
+              "title": "PokeConTarget",
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "baud_rate": {
+                  "enum": [
+                    9600,
+                    19200,
+                    57600,
+                    115200
+                  ],
+                  "format": "uint32",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "port": {
+                  "description": "COM1～COM65535。先頭ゼロなし。",
+                  "not": {
+                    "pattern": "[^A-Z0-9]"
+                  },
+                  "pattern": "^COM([1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5])$",
+                  "type": "string"
+                },
+                "protocol": {
+                  "const": "3ds",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "protocol",
+                "port",
+                "baud_rate"
+              ],
+              "title": "ThreeDsTarget",
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "device": {
+                  "const": "mock",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "device"
+              ],
+              "title": "MockTarget",
+              "type": "object"
+            }
+          ]
+        },
+        "MediaStatus": {
+          "enum": [
+            "disconnected",
+            "connecting",
+            "connected",
+            "releasing",
+            "failed"
+          ],
+          "type": "string"
+        },
+        "State": {
+          "additionalProperties": false,
+          "properties": {
+            "buttons": {
+              "items": {
+                "$ref": "#/$defs/Button"
+              },
+              "type": "array",
+              "uniqueItems": true
+            },
+            "dpad": {
+              "enum": [
+                "UP",
+                "UP_RIGHT",
+                "RIGHT",
+                "DOWN_RIGHT",
+                "DOWN",
+                "DOWN_LEFT",
+                "LEFT",
+                "UP_LEFT",
+                "CENTER"
+              ],
+              "type": "string"
+            },
+            "left": {
+              "items": {
+                "format": "int8",
+                "maximum": 100,
+                "minimum": -100,
+                "type": "integer"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            },
+            "right": {
+              "items": {
+                "format": "int8",
+                "maximum": 100,
+                "minimum": -100,
+                "type": "integer"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            },
+            "touch": {
+              "anyOf": [
+                {
+                  "items": {
+                    "format": "uint16",
+                    "maximum": 65535,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "maxItems": 0,
+                  "type": "array"
+                },
+                {
+                  "items": {
+                    "type": "integer"
+                  },
+                  "maxItems": 2,
+                  "minItems": 2,
+                  "prefixItems": [
+                    {
+                      "format": "uint16",
+                      "maximum": 319,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    {
+                      "format": "uint16",
+                      "maximum": 239,
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  ],
+                  "type": "array"
+                }
+              ]
+            }
+          },
+          "required": [
+            "buttons",
+            "dpad",
+            "left",
+            "right"
+          ],
+          "type": "object"
+        },
+        "TouchSize": {
+          "properties": {
+            "height": {
+              "format": "uint16",
+              "maximum": 65535,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "width": {
+              "format": "uint16",
+              "maximum": 65535,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "width",
+            "height"
+          ],
+          "type": "object"
+        },
+        "Video": {
+          "properties": {
+            "fps": {
+              "description": "公称 FPS。一定周期の送信は保証しない。",
+              "exclusiveMinimum": 0,
+              "format": "double",
+              "type": "number"
+            },
+            "generation": {
+              "description": "取得元の接続世代。再接続やサーバー再起動で変わる不透明な文字列。",
+              "minLength": 1,
+              "type": "string"
+            },
+            "height": {
+              "format": "uint32",
+              "maximum": 4294967295,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "pixel_format": {
+              "enum": [
+                "bgr24"
+              ],
+              "type": "string"
+            },
+            "width": {
+              "format": "uint32",
+              "maximum": 4294967295,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "generation",
+            "width",
+            "height",
+            "fps",
+            "pixel_format"
+          ],
+          "type": "object"
+        },
+        "VideoStatus": {
+          "properties": {
+            "device": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "error": {
+              "description": "解放中も異常を保持する。failed では原因を確認してから明示的に再接続する。",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "format": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Video"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "status": {
+              "$ref": "#/$defs/MediaStatus",
+              "description": "connected のときだけ format がある。connecting と releasing では処理完了を待つ。"
+            }
+          },
+          "required": [
+            "device",
+            "status",
+            "error",
+            "format"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "oneOf": [
+        {
+          "$ref": "#/$defs/InputStatus",
+          "properties": {
+            "kind": {
+              "const": "input",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "$ref": "#/$defs/VideoStatus",
+          "properties": {
+            "kind": {
+              "const": "video",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "$ref": "#/$defs/AudioStatus",
+          "properties": {
+            "kind": {
+              "const": "audio",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        }
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": true,
+      "readOnlyHint": false
+    },
+    "description": "指定した系統を全クライアントから切断し、kind と切断後の状態を返す。未接続でも成功し、異常表示を消す。入力は全予約を取り消し全解除する。同じ入力先に戻すには切断前に status の input.target を控え、connect_device の kind と同じ階層に展開する。映像・音声の切断はその配信を終了するが、入力予約は残る。同じ Ponkan のもう一方が利用中なら取得を継続する。解放待ちが期限を超えた場合は状態を確認し、自動で再試行しない。",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "enum": [
+            "input",
+            "video",
+            "audio"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "type": "object"
+    },
+    "name": "disconnect_device",
+    "outputSchema": {
+      "$defs": {
+        "Audio": {
+          "properties": {
+            "channels": {
+              "format": "uint16",
+              "maximum": 65535,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "generation": {
+              "description": "取得元の接続世代。再接続やサーバー再起動で変わる不透明な文字列。",
+              "minLength": 1,
+              "type": "string"
+            },
+            "rate": {
+              "description": "サンプリング周波数（Hz）。小数の場合がある。",
+              "exclusiveMinimum": 0,
+              "format": "double",
+              "type": "number"
+            },
+            "sample": {
+              "enum": [
+                "u8",
+                "s16le",
+                "s24le",
+                "s32le",
+                "f32le",
+                "f64le"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "generation",
+            "rate",
+            "channels",
+            "sample"
+          ],
+          "type": "object"
+        },
+        "AudioStatus": {
+          "properties": {
+            "device": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "error": {
+              "description": "解放中も異常を保持する。failed では原因を確認してから明示的に再接続する。",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "format": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Audio"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "status": {
+              "$ref": "#/$defs/MediaStatus",
+              "description": "connected のときだけ format がある。connecting と releasing では処理完了を待つ。"
+            }
+          },
+          "required": [
+            "device",
+            "status",
+            "error",
+            "format"
+          ],
+          "type": "object"
+        },
+        "Button": {
+          "enum": [
+            "A",
+            "B",
+            "CAPTURE",
+            "HOME",
+            "L",
+            "LS",
+            "MINUS",
+            "PLUS",
+            "R",
+            "RS",
+            "SELECT",
+            "START",
+            "X",
+            "Y",
+            "ZL",
+            "ZR"
+          ],
+          "type": "string"
+        },
+        "Capabilities": {
+          "properties": {
+            "buttons": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "dpad": {
+              "type": "boolean"
+            },
+            "sticks": {
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            },
+            "touch": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/TouchSize"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "buttons",
+            "dpad",
+            "sticks",
+            "touch"
+          ],
+          "type": "object"
+        },
+        "InputConnection": {
+          "enum": [
+            "disconnected",
+            "connected",
+            "failed"
+          ],
+          "type": "string"
+        },
+        "InputStatus": {
+          "properties": {
+            "capabilities": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Capabilities"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "error": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "pending_commands": {
+              "description": "全要求の未送信基本命令数。",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "state": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/State"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "status": {
+              "$ref": "#/$defs/InputConnection"
+            },
+            "target": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/InputTarget"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "接続中の実効設定。切断後の input/connect に再利用できる。"
+            }
+          },
+          "required": [
+            "status",
+            "capabilities",
+            "target",
+            "state",
+            "error",
+            "pending_commands"
+          ],
+          "type": "object"
+        },
+        "InputTarget": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "properties": {
+                "baud_rate": {
+                  "enum": [
+                    9600
+                  ],
+                  "format": "uint32",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "port": {
+                  "description": "COM1～COM65535。先頭ゼロなし。",
+                  "not": {
+                    "pattern": "[^A-Z0-9]"
+                  },
+                  "pattern": "^COM([1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5])$",
+                  "type": "string"
+                },
+                "protocol": {
+                  "const": "ch552",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "protocol",
+                "port",
+                "baud_rate"
+              ],
+              "title": "Ch552Target",
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "baud_rate": {
+                  "enum": [
+                    9600,
+                    19200,
+                    38400,
+                    57600,
+                    115200
+                  ],
+                  "format": "uint32",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "port": {
+                  "description": "COM1～COM65535。先頭ゼロなし。",
+                  "not": {
+                    "pattern": "[^A-Z0-9]"
+                  },
+                  "pattern": "^COM([1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5])$",
+                  "type": "string"
+                },
+                "protocol": {
+                  "const": "pokecon",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "protocol",
+                "port",
+                "baud_rate"
+              ],
+              "title": "PokeConTarget",
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "baud_rate": {
+                  "enum": [
+                    9600,
+                    19200,
+                    57600,
+                    115200
+                  ],
+                  "format": "uint32",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "port": {
+                  "description": "COM1～COM65535。先頭ゼロなし。",
+                  "not": {
+                    "pattern": "[^A-Z0-9]"
+                  },
+                  "pattern": "^COM([1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5])$",
+                  "type": "string"
+                },
+                "protocol": {
+                  "const": "3ds",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "protocol",
+                "port",
+                "baud_rate"
+              ],
+              "title": "ThreeDsTarget",
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "device": {
+                  "const": "mock",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "device"
+              ],
+              "title": "MockTarget",
+              "type": "object"
+            }
+          ]
+        },
+        "MediaStatus": {
+          "enum": [
+            "disconnected",
+            "connecting",
+            "connected",
+            "releasing",
+            "failed"
+          ],
+          "type": "string"
+        },
+        "State": {
+          "additionalProperties": false,
+          "properties": {
+            "buttons": {
+              "items": {
+                "$ref": "#/$defs/Button"
+              },
+              "type": "array",
+              "uniqueItems": true
+            },
+            "dpad": {
+              "enum": [
+                "UP",
+                "UP_RIGHT",
+                "RIGHT",
+                "DOWN_RIGHT",
+                "DOWN",
+                "DOWN_LEFT",
+                "LEFT",
+                "UP_LEFT",
+                "CENTER"
+              ],
+              "type": "string"
+            },
+            "left": {
+              "items": {
+                "format": "int8",
+                "maximum": 100,
+                "minimum": -100,
+                "type": "integer"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            },
+            "right": {
+              "items": {
+                "format": "int8",
+                "maximum": 100,
+                "minimum": -100,
+                "type": "integer"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            },
+            "touch": {
+              "anyOf": [
+                {
+                  "items": {
+                    "format": "uint16",
+                    "maximum": 65535,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "maxItems": 0,
+                  "type": "array"
+                },
+                {
+                  "items": {
+                    "type": "integer"
+                  },
+                  "maxItems": 2,
+                  "minItems": 2,
+                  "prefixItems": [
+                    {
+                      "format": "uint16",
+                      "maximum": 319,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    {
+                      "format": "uint16",
+                      "maximum": 239,
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  ],
+                  "type": "array"
+                }
+              ]
+            }
+          },
+          "required": [
+            "buttons",
+            "dpad",
+            "left",
+            "right"
+          ],
+          "type": "object"
+        },
+        "TouchSize": {
+          "properties": {
+            "height": {
+              "format": "uint16",
+              "maximum": 65535,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "width": {
+              "format": "uint16",
+              "maximum": 65535,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "width",
+            "height"
+          ],
+          "type": "object"
+        },
+        "Video": {
+          "properties": {
+            "fps": {
+              "description": "公称 FPS。一定周期の送信は保証しない。",
+              "exclusiveMinimum": 0,
+              "format": "double",
+              "type": "number"
+            },
+            "generation": {
+              "description": "取得元の接続世代。再接続やサーバー再起動で変わる不透明な文字列。",
+              "minLength": 1,
+              "type": "string"
+            },
+            "height": {
+              "format": "uint32",
+              "maximum": 4294967295,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "pixel_format": {
+              "enum": [
+                "bgr24"
+              ],
+              "type": "string"
+            },
+            "width": {
+              "format": "uint32",
+              "maximum": 4294967295,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "generation",
+            "width",
+            "height",
+            "fps",
+            "pixel_format"
+          ],
+          "type": "object"
+        },
+        "VideoStatus": {
+          "properties": {
+            "device": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "error": {
+              "description": "解放中も異常を保持する。failed では原因を確認してから明示的に再接続する。",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "format": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Video"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "status": {
+              "$ref": "#/$defs/MediaStatus",
+              "description": "connected のときだけ format がある。connecting と releasing では処理完了を待つ。"
+            }
+          },
+          "required": [
+            "device",
+            "status",
+            "error",
+            "format"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "oneOf": [
+        {
+          "$ref": "#/$defs/InputStatus",
+          "properties": {
+            "kind": {
+              "const": "input",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "$ref": "#/$defs/VideoStatus",
+          "properties": {
+            "kind": {
+              "const": "video",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "$ref": "#/$defs/AudioStatus",
+          "properties": {
+            "kind": {
+              "const": "audio",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        }
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": true,
+      "readOnlyHint": false
+    },
+    "description": "非同期で操作列を予約する。長時間の操作や個別取消が必要な場合に使う。受付時に返る request_id を保存し poll で結果を確認する。通信切断後も続く。個別の取消は cancel、全解除は stop。応答を失った場合は自動再送せず status で押下と予約数を確認する。\ncommands は空でない操作列。各行は patch（差分）か replace（全置換）の一方。A を100ms押す例 {\"commands\":[{\"patch\":{\"press\":[\"A\"]},\"hold_us\":100000}]}。同時押しで保持時間が同じなら一つの press にまとめる。保持時間が違う場合は同時刻の別行にして順に送る。{\"patch\":{\"release\":[\"A\"],\"press\":[\"B\"]}} で A を離し B を押す。同じ行で同じボタンを重複指定しない。{\"replace\":{\"buttons\":[\"X\"]}} は X だけを押し、{\"replace\":{}} は全解除。予約は残る。\n時刻・時間は整数マイクロ秒。小数点・指数は使わずゼロは 0。相対列では start_us（省略時は受付時刻）からの offset_us を各行に指定する。省略は 0、前の命令からの待ち時間ではない。絶対列では全行に clock と同じ QPC の at_us を指定し、offset_us を使わない。開始は最小の at_us。start_us でそれ以前の時刻にもできる。過去の予定はすぐ実行する。\nhold_us はその行の予定時刻からの保持時間。押下、中心以外の方向・スティック、接触だけを一度に解除する。解除だけの行には付けない。途中で押し直しても解除される。省略すると上書きまで保持する。sent と total は自動解除を含む送信命令数。\nleft/right は [x,y] 各 -100～100、右と下が正。touch は下画面左上から [0～319,0～239]、[] で離す。対応ボタンとタッチの有無は status の input.capabilities で確認。未対応の指定は列全体を送信前に拒否する。command_limit_exceeded は自動解除を含めて列を短くする。queue_full は予約の空きを待ち、予定時刻を見直す。",
+    "inputSchema": {
+      "$defs": {
+        "Button": {
+          "enum": [
+            "A",
+            "B",
+            "CAPTURE",
+            "HOME",
+            "L",
+            "LS",
+            "MINUS",
+            "PLUS",
+            "R",
+            "RS",
+            "SELECT",
+            "START",
+            "X",
+            "Y",
+            "ZL",
+            "ZR"
+          ],
+          "type": "string"
+        },
+        "Full": {
+          "additionalProperties": false,
+          "properties": {
+            "buttons": {
+              "items": {
+                "$ref": "#/$defs/Button"
+              },
+              "type": "array",
+              "uniqueItems": true
+            },
+            "dpad": {
+              "enum": [
+                "UP",
+                "UP_RIGHT",
+                "RIGHT",
+                "DOWN_RIGHT",
+                "DOWN",
+                "DOWN_LEFT",
+                "LEFT",
+                "UP_LEFT",
+                "CENTER"
+              ],
+              "type": "string"
+            },
+            "left": {
+              "items": {
+                "format": "int8",
+                "maximum": 100,
+                "minimum": -100,
+                "type": "integer"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            },
+            "right": {
+              "items": {
+                "format": "int8",
+                "maximum": 100,
+                "minimum": -100,
+                "type": "integer"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            },
+            "touch": {
+              "anyOf": [
+                {
+                  "items": {
+                    "format": "uint16",
+                    "maximum": 65535,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "maxItems": 0,
+                  "type": "array"
+                },
+                {
+                  "items": {
+                    "type": "integer"
+                  },
+                  "maxItems": 2,
+                  "minItems": 2,
+                  "prefixItems": [
+                    {
+                      "format": "uint16",
+                      "maximum": 319,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    {
+                      "format": "uint16",
+                      "maximum": 239,
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  ],
+                  "type": "array"
+                }
+              ]
+            }
+          },
+          "type": "object"
+        },
+        "Patch": {
+          "additionalProperties": false,
+          "allOf": [
+            {
+              "anyOf": [
+                {
+                  "properties": {
+                    "press": {
+                      "minItems": 1
+                    }
+                  },
+                  "required": [
+                    "press"
+                  ]
+                },
+                {
+                  "properties": {
+                    "release": {
+                      "minItems": 1
+                    }
+                  },
+                  "required": [
+                    "release"
+                  ]
+                },
+                {
+                  "required": [
+                    "dpad"
+                  ]
+                },
+                {
+                  "required": [
+                    "left"
+                  ]
+                },
+                {
+                  "required": [
+                    "right"
+                  ]
+                },
+                {
+                  "required": [
+                    "touch"
+                  ]
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "dpad": {
+              "enum": [
+                "UP",
+                "UP_RIGHT",
+                "RIGHT",
+                "DOWN_RIGHT",
+                "DOWN",
+                "DOWN_LEFT",
+                "LEFT",
+                "UP_LEFT",
+                "CENTER"
+              ],
+              "type": "string"
+            },
+            "left": {
+              "items": {
+                "format": "int8",
+                "maximum": 100,
+                "minimum": -100,
+                "type": "integer"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            },
+            "press": {
+              "items": {
+                "$ref": "#/$defs/Button"
+              },
+              "type": "array",
+              "uniqueItems": true
+            },
+            "release": {
+              "items": {
+                "$ref": "#/$defs/Button"
+              },
+              "type": "array",
+              "uniqueItems": true
+            },
+            "right": {
+              "items": {
+                "format": "int8",
+                "maximum": 100,
+                "minimum": -100,
+                "type": "integer"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            },
+            "touch": {
+              "anyOf": [
+                {
+                  "items": {
+                    "format": "uint16",
+                    "maximum": 65535,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "maxItems": 0,
+                  "type": "array"
+                },
+                {
+                  "items": {
+                    "type": "integer"
+                  },
+                  "maxItems": 2,
+                  "minItems": 2,
+                  "prefixItems": [
+                    {
+                      "format": "uint16",
+                      "maximum": 319,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    {
+                      "format": "uint16",
+                      "maximum": 239,
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  ],
+                  "type": "array"
+                }
+              ]
+            }
+          },
+          "type": "object"
+        },
+        "PatchRow": {
+          "additionalProperties": false,
+          "not": {
+            "required": [
+              "at_us",
+              "offset_us"
+            ]
+          },
+          "properties": {
+            "at_us": {
+              "description": "絶対 QPC 時刻（µs）。使う場合は全行に指定し、offset_us は省く。",
+              "format": "int64",
+              "maximum": 9223372036854775807,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "hold_us": {
+              "description": "予定時刻からの保持時間。非中立の指定だけを解除する。",
+              "format": "int64",
+              "maximum": 9223372036854775807,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "offset_us": {
+              "description": "開始予定からの経過時間（µs）。相対列で省略すると 0。",
+              "format": "int64",
+              "maximum": 9223372036854775807,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "patch": {
+              "$ref": "#/$defs/Patch",
+              "description": "指定した要素だけを変更する。"
+            }
+          },
+          "required": [
+            "patch"
+          ],
+          "type": "object"
+        },
+        "ReplaceRow": {
+          "additionalProperties": false,
+          "not": {
+            "required": [
+              "at_us",
+              "offset_us"
+            ]
+          },
+          "properties": {
+            "at_us": {
+              "description": "絶対 QPC 時刻（µs）。使う場合は全行に指定し、offset_us は省く。",
+              "format": "int64",
+              "maximum": 9223372036854775807,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "hold_us": {
+              "description": "予定時刻からの保持時間。非中立の指定だけを解除する。",
+              "format": "int64",
+              "maximum": 9223372036854775807,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "offset_us": {
+              "description": "開始予定からの経過時間（µs）。相対列で省略すると 0。",
+              "format": "int64",
+              "maximum": 9223372036854775807,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "replace": {
+              "$ref": "#/$defs/Full",
+              "description": "省略した要素は中立に戻す。空オブジェクトで全解除。未実行の予約は残る。"
+            }
+          },
+          "required": [
+            "replace"
+          ],
+          "type": "object"
+        },
+        "Row": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PatchRow"
+            },
+            {
+              "$ref": "#/$defs/ReplaceRow"
+            }
+          ]
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "commands": {
+          "description": "全行で at_us を指定するか全行で省略する。時刻が同じなら配列順。各行は patch か replace の一方だけ。",
+          "items": {
+            "$ref": "#/$defs/Row"
+          },
+          "minItems": 1,
+          "type": "array"
+        },
+        "start_us": {
+          "description": "開始予定の QPC 時刻（µs）。省略時は相対列なら受付時刻、絶対列なら最小の at_us。絶対列ではその最小値以前に限る。",
+          "format": "int64",
+          "maximum": 9223372036854775807,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "commands"
+      ],
+      "type": "object"
+    },
+    "name": "dispatch",
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "request_id": {
+          "description": "操作ごとに発行される不透明な文字列。照会と個別取消に使えるのは dispatch の要求だけ。",
+          "minLength": 1,
+          "type": "string"
+        },
+        "start_us": {
+          "description": "操作列の開始予定 QPC 時刻（µs）。",
+          "format": "int64",
+          "maximum": 9223372036854775807,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "request_id",
+        "start_us"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true,
+      "readOnlyHint": true
+    },
+    "description": "指定した系統の kind と候補一覧 devices を返す。入力は検出した COM ポートだけで通信方式は未判定。方式を推測して試さない。映像・音声では表示名 name と識別子 device を区別し、列挙失敗は warnings で確認する。",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "enum": [
+            "input",
+            "video",
+            "audio"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "type": "object"
+    },
+    "name": "list_devices",
+    "outputSchema": {
+      "$defs": {
+        "DetectedDevice": {
+          "properties": {
+            "device": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "device",
+            "name"
+          ],
+          "type": "object"
+        },
+        "Devices": {
+          "properties": {
+            "devices": {
+              "items": {
+                "$ref": "#/$defs/DetectedDevice"
+              },
+              "type": "array"
+            },
+            "warnings": {
+              "description": "取得元の一部を列挙できなかった場合の診断。空配列なら警告なし。",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "devices",
+            "warnings"
+          ],
+          "type": "object"
+        },
+        "Port": {
+          "properties": {
+            "name": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "pid": {
+              "pattern": "^[0-9A-F]{4}$",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "port": {
+              "description": "COM1～COM65535。先頭ゼロなし。",
+              "not": {
+                "pattern": "[^A-Z0-9]"
+              },
+              "pattern": "^COM([1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5])$",
+              "type": "string"
+            },
+            "vid": {
+              "pattern": "^[0-9A-F]{4}$",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "port",
+            "name",
+            "vid",
+            "pid"
+          ],
+          "type": "object"
+        },
+        "Ports": {
+          "properties": {
+            "devices": {
+              "items": {
+                "$ref": "#/$defs/Port"
+              },
+              "type": "array"
+            },
+            "mock_available": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "devices",
+            "mock_available"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "oneOf": [
+        {
+          "$ref": "#/$defs/Ports",
+          "properties": {
+            "kind": {
+              "const": "input",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "$ref": "#/$defs/Devices",
+          "properties": {
+            "kind": {
+              "const": "video",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "$ref": "#/$defs/Devices",
+          "properties": {
+            "kind": {
+              "const": "audio",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        }
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true,
+      "readOnlyHint": true
+    },
+    "description": "入力せず最新の画面を PNG で見る。成功時は画像だけを返す。寸法と時刻は小数点・指数なしの整数で、ゼロは 0 と書く。前回と同じ画像も返る。新しい画像を最大1秒待つには after_us を省いて wait_us=1000000 を指定する。寸法も併用できる。要求時刻より後の画像が届き次第返す。after_us 指定時はその QPC 時刻より後が条件で、wait_us は省略で上限。両方省略なら最新、wait_us が 0 なら即時判定。寸法は省略した辺だけ status の mcp の既定値を使う。大きく取得する場合は max_width と max_height を両方指定する。入力反映は保証しない。画面が変わらなければ再入力の前に再観測する。",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "after_us": {
+          "description": "この QPC 時刻（µs）を厳密に超えた画像を待つ。",
+          "format": "int64",
+          "maximum": 9223372036854775807,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "max_height": {
+          "description": "この観測だけの上限ピクセル数。縦横比を保ち、拡大しない。",
+          "format": "uint32",
+          "maximum": 4294967295,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "max_width": {
+          "description": "この観測だけの上限ピクセル数。縦横比を保ち、拡大しない。",
+          "format": "uint32",
+          "maximum": 4294967295,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "wait_us": {
+          "description": "最大待機時間（µs）。status の limits.max_wait_us 以下。0 は即時判定。単独の正値では要求時刻より後の画像を待つ。",
+          "format": "int64",
+          "maximum": 9223372036854775807,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "name": "observe"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true,
+      "readOnlyHint": true
+    },
+    "description": "dispatch の request_id で進捗と照会応答時の画像を取得する。寸法と時間は小数点・指数なしの整数で、ゼロは 0 と書く。wait_us は省略・0 で即時、指定時は終了か時間満了まで待つ。照会成功時も input.status と input.sent を確認する。pending/running なら同じ request_id で再照会する。completed は送信完了。failed/cancelled でも送信済みの命令があり得る。画像の枠名 latest は照会時の最新画像で、実行中でも返る。完了時の画像は保存しない。captures[0].ok が false なら画像はなく、入力を再送しない。",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "max_height": {
+          "description": "この観測だけの上限ピクセル数。省略した辺は status の mcp の既定値を使い、縦横比を保って縮小する。",
+          "format": "uint32",
+          "maximum": 4294967295,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "max_width": {
+          "description": "この観測だけの上限ピクセル数。省略した辺は status の mcp の既定値を使い、縦横比を保って縮小する。",
+          "format": "uint32",
+          "maximum": 4294967295,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "request_id": {
+          "description": "dispatch が返した request_id をそのまま渡す。再起動後は無効。",
+          "minLength": 1,
+          "type": "string"
+        },
+        "wait_us": {
+          "default": 0,
+          "description": "最大待機時間（µs）。status の limits.max_wait_us 以下。0 は即時判定。",
+          "format": "int64",
+          "maximum": 9223372036854775807,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "request_id"
+      ],
+      "type": "object"
+    },
+    "name": "poll",
+    "outputSchema": {
+      "$defs": {
+        "AsyncProgress": {
+          "properties": {
+            "reason": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Reason"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "request_id": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "sent": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "status": {
+              "$ref": "#/$defs/InputProgress"
+            },
+            "total": {
+              "format": "uint",
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "request_id",
+            "status",
+            "total",
+            "sent",
+            "reason"
+          ],
+          "type": "object"
+        },
+        "Capture": {
+          "oneOf": [
+            {
+              "properties": {
+                "ok": {
+                  "const": true
+                }
+              }
+            },
+            {
+              "required": [
+                "error"
+              ]
+            }
+          ],
+          "properties": {
+            "error": {
+              "$ref": "#/$defs/Problem"
+            },
+            "ok": {
+              "type": "boolean"
+            },
+            "slot": {
+              "$ref": "#/$defs/PollSlot"
+            }
+          },
+          "required": [
+            "slot",
+            "ok"
+          ],
+          "type": "object"
+        },
+        "InputProgress": {
+          "enum": [
+            "pending",
+            "running",
+            "completed",
+            "cancelled",
+            "failed"
+          ],
+          "type": "string"
+        },
+        "PollSlot": {
+          "enum": [
+            "latest"
+          ],
+          "type": "string"
+        },
+        "Problem": {
+          "properties": {
+            "code": {
+              "description": "問題の種類を表す短い識別子。未知の値も失敗として扱い、操作を自動再送しない。",
+              "minLength": 1,
+              "type": "string"
+            },
+            "detail": {
+              "type": "string"
+            },
+            "pointer": {
+              "description": "問題のある項目を示す JSON Pointer。特定できない場合は省略。",
+              "examples": [
+                "/commands/0/patch/left/0"
+              ],
+              "type": "string"
+            },
+            "status": {
+              "format": "uint16",
+              "maximum": 599,
+              "minimum": 400,
+              "type": "integer"
+            },
+            "title": {
+              "type": "string"
+            },
+            "type": {
+              "format": "uri",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "title",
+            "status",
+            "code",
+            "detail"
+          ],
+          "type": "object"
+        },
+        "Reason": {
+          "properties": {
+            "code": {
+              "description": "終了理由。未知の値でも status と sent から実行結果を判断する。",
+              "minLength": 1,
+              "type": "string"
+            },
+            "detail": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "code",
+            "detail"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "captures": {
+          "items": {
+            "$ref": "#/$defs/Capture"
+          },
+          "maxItems": 1,
+          "minItems": 1,
+          "type": "array"
+        },
+        "input": {
+          "$ref": "#/$defs/AsyncProgress"
+        },
+        "notice": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "input",
+        "captures"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true,
+      "readOnlyHint": true
+    },
+    "description": "初めに入力・映像・音声の接続先、対応ボタン、現在の押下と予約数、配信形式、異常、設定上限を確認する。操作と予約は全クライアントで共有される。各系統の status が connected なら利用可能。映像・音声の connecting と releasing では待って再照会する。failed なら error を確認する。mcp は省略した辺の既定寸法。",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "name": "status",
+    "outputSchema": {
+      "$defs": {
+        "Audio": {
+          "properties": {
+            "channels": {
+              "format": "uint16",
+              "maximum": 65535,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "generation": {
+              "description": "取得元の接続世代。再接続やサーバー再起動で変わる不透明な文字列。",
+              "minLength": 1,
+              "type": "string"
+            },
+            "rate": {
+              "description": "サンプリング周波数（Hz）。小数の場合がある。",
+              "exclusiveMinimum": 0,
+              "format": "double",
+              "type": "number"
+            },
+            "sample": {
+              "enum": [
+                "u8",
+                "s16le",
+                "s24le",
+                "s32le",
+                "f32le",
+                "f64le"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "generation",
+            "rate",
+            "channels",
+            "sample"
+          ],
+          "type": "object"
+        },
+        "AudioStatus": {
+          "properties": {
+            "device": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "error": {
+              "description": "解放中も異常を保持する。failed では原因を確認してから明示的に再接続する。",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "format": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Audio"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "status": {
+              "$ref": "#/$defs/MediaStatus",
+              "description": "connected のときだけ format がある。connecting と releasing では処理完了を待つ。"
+            }
+          },
+          "required": [
+            "device",
+            "status",
+            "error",
+            "format"
+          ],
+          "type": "object"
+        },
+        "Button": {
+          "enum": [
+            "A",
+            "B",
+            "CAPTURE",
+            "HOME",
+            "L",
+            "LS",
+            "MINUS",
+            "PLUS",
+            "R",
+            "RS",
+            "SELECT",
+            "START",
+            "X",
+            "Y",
+            "ZL",
+            "ZR"
+          ],
+          "type": "string"
+        },
+        "Capabilities": {
+          "properties": {
+            "buttons": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "dpad": {
+              "type": "boolean"
+            },
+            "sticks": {
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            },
+            "touch": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/TouchSize"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "buttons",
+            "dpad",
+            "sticks",
+            "touch"
+          ],
+          "type": "object"
+        },
+        "InputConnection": {
+          "enum": [
+            "disconnected",
+            "connected",
+            "failed"
+          ],
+          "type": "string"
+        },
+        "InputStatus": {
+          "properties": {
+            "capabilities": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Capabilities"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "error": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "pending_commands": {
+              "description": "全要求の未送信基本命令数。",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "state": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/State"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "status": {
+              "$ref": "#/$defs/InputConnection"
+            },
+            "target": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/InputTarget"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "接続中の実効設定。切断後の input/connect に再利用できる。"
+            }
+          },
+          "required": [
+            "status",
+            "capabilities",
+            "target",
+            "state",
+            "error",
+            "pending_commands"
+          ],
+          "type": "object"
+        },
+        "InputTarget": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "properties": {
+                "baud_rate": {
+                  "enum": [
+                    9600
+                  ],
+                  "format": "uint32",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "port": {
+                  "description": "COM1～COM65535。先頭ゼロなし。",
+                  "not": {
+                    "pattern": "[^A-Z0-9]"
+                  },
+                  "pattern": "^COM([1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5])$",
+                  "type": "string"
+                },
+                "protocol": {
+                  "const": "ch552",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "protocol",
+                "port",
+                "baud_rate"
+              ],
+              "title": "Ch552Target",
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "baud_rate": {
+                  "enum": [
+                    9600,
+                    19200,
+                    38400,
+                    57600,
+                    115200
+                  ],
+                  "format": "uint32",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "port": {
+                  "description": "COM1～COM65535。先頭ゼロなし。",
+                  "not": {
+                    "pattern": "[^A-Z0-9]"
+                  },
+                  "pattern": "^COM([1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5])$",
+                  "type": "string"
+                },
+                "protocol": {
+                  "const": "pokecon",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "protocol",
+                "port",
+                "baud_rate"
+              ],
+              "title": "PokeConTarget",
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "baud_rate": {
+                  "enum": [
+                    9600,
+                    19200,
+                    57600,
+                    115200
+                  ],
+                  "format": "uint32",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "port": {
+                  "description": "COM1～COM65535。先頭ゼロなし。",
+                  "not": {
+                    "pattern": "[^A-Z0-9]"
+                  },
+                  "pattern": "^COM([1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5])$",
+                  "type": "string"
+                },
+                "protocol": {
+                  "const": "3ds",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "protocol",
+                "port",
+                "baud_rate"
+              ],
+              "title": "ThreeDsTarget",
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "device": {
+                  "const": "mock",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "device"
+              ],
+              "title": "MockTarget",
+              "type": "object"
+            }
+          ]
+        },
+        "Limits": {
+          "properties": {
+            "history": {
+              "format": "uint",
+              "minimum": 1,
+              "type": "integer"
+            },
+            "max_captures": {
+              "format": "uint",
+              "minimum": 1,
+              "type": "integer"
+            },
+            "max_commands": {
+              "format": "uint",
+              "minimum": 1,
+              "type": "integer"
+            },
+            "max_pending_commands": {
+              "format": "uint",
+              "minimum": 1,
+              "type": "integer"
+            },
+            "max_wait_us": {
+              "format": "int64",
+              "maximum": 9223372036854775807,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "max_commands",
+            "max_pending_commands",
+            "max_wait_us",
+            "max_captures",
+            "history"
+          ],
+          "type": "object"
+        },
+        "McpDefaults": {
+          "properties": {
+            "default_max_height": {
+              "format": "uint32",
+              "maximum": 4294967295,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "default_max_width": {
+              "format": "uint32",
+              "maximum": 4294967295,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "default_max_width",
+            "default_max_height"
+          ],
+          "type": "object"
+        },
+        "MediaStatus": {
+          "enum": [
+            "disconnected",
+            "connecting",
+            "connected",
+            "releasing",
+            "failed"
+          ],
+          "type": "string"
+        },
+        "State": {
+          "additionalProperties": false,
+          "properties": {
+            "buttons": {
+              "items": {
+                "$ref": "#/$defs/Button"
+              },
+              "type": "array",
+              "uniqueItems": true
+            },
+            "dpad": {
+              "enum": [
+                "UP",
+                "UP_RIGHT",
+                "RIGHT",
+                "DOWN_RIGHT",
+                "DOWN",
+                "DOWN_LEFT",
+                "LEFT",
+                "UP_LEFT",
+                "CENTER"
+              ],
+              "type": "string"
+            },
+            "left": {
+              "items": {
+                "format": "int8",
+                "maximum": 100,
+                "minimum": -100,
+                "type": "integer"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            },
+            "right": {
+              "items": {
+                "format": "int8",
+                "maximum": 100,
+                "minimum": -100,
+                "type": "integer"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            },
+            "touch": {
+              "anyOf": [
+                {
+                  "items": {
+                    "format": "uint16",
+                    "maximum": 65535,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "maxItems": 0,
+                  "type": "array"
+                },
+                {
+                  "items": {
+                    "type": "integer"
+                  },
+                  "maxItems": 2,
+                  "minItems": 2,
+                  "prefixItems": [
+                    {
+                      "format": "uint16",
+                      "maximum": 319,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    {
+                      "format": "uint16",
+                      "maximum": 239,
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  ],
+                  "type": "array"
+                }
+              ]
+            }
+          },
+          "required": [
+            "buttons",
+            "dpad",
+            "left",
+            "right"
+          ],
+          "type": "object"
+        },
+        "TouchSize": {
+          "properties": {
+            "height": {
+              "format": "uint16",
+              "maximum": 65535,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "width": {
+              "format": "uint16",
+              "maximum": 65535,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "width",
+            "height"
+          ],
+          "type": "object"
+        },
+        "Video": {
+          "properties": {
+            "fps": {
+              "description": "公称 FPS。一定周期の送信は保証しない。",
+              "exclusiveMinimum": 0,
+              "format": "double",
+              "type": "number"
+            },
+            "generation": {
+              "description": "取得元の接続世代。再接続やサーバー再起動で変わる不透明な文字列。",
+              "minLength": 1,
+              "type": "string"
+            },
+            "height": {
+              "format": "uint32",
+              "maximum": 4294967295,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "pixel_format": {
+              "enum": [
+                "bgr24"
+              ],
+              "type": "string"
+            },
+            "width": {
+              "format": "uint32",
+              "maximum": 4294967295,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "generation",
+            "width",
+            "height",
+            "fps",
+            "pixel_format"
+          ],
+          "type": "object"
+        },
+        "VideoStatus": {
+          "properties": {
+            "device": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "error": {
+              "description": "解放中も異常を保持する。failed では原因を確認してから明示的に再接続する。",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "format": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Video"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "status": {
+              "$ref": "#/$defs/MediaStatus",
+              "description": "connected のときだけ format がある。connecting と releasing では処理完了を待つ。"
+            }
+          },
+          "required": [
+            "device",
+            "status",
+            "error",
+            "format"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "audio": {
+          "$ref": "#/$defs/AudioStatus"
+        },
+        "input": {
+          "$ref": "#/$defs/InputStatus"
+        },
+        "instance_id": {
+          "description": "起動ごとに変わるサーバー識別子。",
+          "minLength": 1,
+          "type": "string"
+        },
+        "limits": {
+          "$ref": "#/$defs/Limits"
+        },
+        "mcp": {
+          "$ref": "#/$defs/McpDefaults",
+          "description": "MCP で寸法を省略した辺にだけ適用する既定値。個別の要求で上書き可能。"
+        },
+        "recording_errors": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "記録を停止した出力先ごとのエラー。復旧には再起動が必要。",
+          "type": "object"
+        },
+        "version": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "video": {
+          "$ref": "#/$defs/VideoStatus"
+        }
+      },
+      "required": [
+        "version",
+        "instance_id",
+        "input",
+        "video",
+        "audio",
+        "limits",
+        "mcp",
+        "recording_errors"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": true,
+      "readOnlyHint": false
+    },
+    "description": "全クライアントの全予約を取り消し、全入力を同時に解除する。接続は維持し、直後から新しい操作を受け付ける。cancelled は取り消した要求数。0 でも接続中なら全解除を送る。他のクライアントによる直後の入力は防げない。",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "name": "stop",
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "cancelled": {
+          "description": "取り消した要求数。",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "cancelled"
+      ],
+      "type": "object"
+    }
+  }
+]

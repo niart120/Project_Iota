@@ -1,0 +1,145 @@
+# IOTA
+
+Windows 11 x64 でゲーム機の入力と映像・音声を扱うローカル I/O プロキシです。外部プログラムからは HTTP API（`/api/v1/`）、AI クライアントからは MCP（`/mcp`）で利用できます。
+
+## 動作環境
+
+| 項目 | 要件 |
+|---|---|
+| OS | Windows 11 x64 |
+| シェル（クイックスタート用） | Windows PowerShell 5.1 または PowerShell 7 |
+| OS 機能 | Media Foundation（Windows 11 標準搭載。N エディションは Media Feature Pack が必要） |
+| Ponkan 使用時のみ | D3XX x64 ドライバー（1.3.0.10 以降）と対応する x64 版 `FTD3XX.dll`（未同梱） |
+
+## クイックスタート
+
+模擬機器（`mock`）を使い、実機なしで起動から停止まで確認する手順です。
+
+### 1. フォルダの展開
+
+`Program Files` のような読み取り専用フォルダを避け、書き込み可能なフォルダ（例: `C:\iota`）に `iota-v1.0.0-windows-x64.zip` を展開します。既定のログ出力先 `logs\` に加え、この手順で `mock.toml` と `frame.png` を作成します。
+
+PowerShell を開き、展開先フォルダへ移動します。必要に応じて `--version` で実行ファイルのバージョン（`iota 1.0.0`）を確認できます。
+
+```powershell
+cd C:\iota
+.\iota.exe --version
+```
+
+### 2. 未接続での起動確認
+
+引数なしで `iota.exe` を起動します。`--config` を省略すると、すべての機器が未接続の既定値で待ち受けます。
+
+```powershell
+.\iota.exe
+```
+
+コンソールに `[info] starting 127.0.0.1:8000` が表示されます。確認したら `Ctrl+C` で終了します（`[info] shutdown` が表示されます）。
+
+### 3. モック設定の作成と起動
+
+同じフォルダで `mock.toml` を作成し（`-NoClobber` で既存ファイルの上書きを防止）、`--config` を指定して起動します。
+
+```powershell
+& {
+    'video = "mock"', 'audio = "mock"', 'input = "mock"' |
+        Out-File mock.toml -Encoding utf8 -NoClobber
+    if ($?) { .\iota.exe --config mock.toml }
+}
+```
+
+`[info] starting 127.0.0.1:8000` に続いて入力・映像・音声の接続ログが表示されます。このウィンドウは終了手順まで開いておきます。
+
+### 4. HTTP での動作確認
+
+別の PowerShell を開き、同じフォルダへ移動してから時計・状態照会と静止画取得を実行します。
+
+```powershell
+$base = "http://127.0.0.1:8000/api/v1"
+$opts = @{ Method = "Post"; ContentType = "application/json"; Body = "{}" }
+
+Invoke-RestMethod @opts "$base/clock"
+Invoke-RestMethod @opts "$base/status"
+Invoke-WebRequest @opts -UseBasicParsing "$base/video/observe" -OutFile frame.png
+```
+
+- `/clock`: `clock` に `QPC`、`now_us` に正の整数が返ります。
+- `/status`: `input`・`video`・`audio` の `status` がすべて `connected`、`recording_errors` が空になります。
+- `/video/observe`: フォルダ内にテスト画像 `frame.png` が保存されます。
+
+### 5. MCP クライアントの接続（任意）
+
+MCP クライアントを使う場合は、Streamable HTTP の URL に次を設定します（認証・セッション ID 不要）。
+
+```text
+http://127.0.0.1:8000/mcp
+```
+
+`status` ツールで 3 系統の接続状態を、`observe` ツールでテスト画像を確認できます。
+
+### 6. 入力停止と終了
+
+2 つ目の PowerShell で入力を停止します。
+
+```powershell
+Invoke-RestMethod @opts "$base/input/stop"
+```
+
+全予約の取消と全解除が実行され、取り消した件数（未予約なら `cancelled: 0`）が返ります。最後にサーバー側の PowerShell で `Ctrl+C` を実行して終了します（`[info] shutdown` が表示されます）。
+
+実機を使う場合は、[設定例](iota.example.toml) をコピーして接続先を記述し、`--config` で指定します。接続先の調べ方は各専門文書を参照してください。
+
+- [入力 API と送信規則](docs/input.md)
+- [映像・音声と Ponkan](docs/media.md)
+- [Windows の映像・録音デバイス](docs/windows.md)
+
+## 注意事項
+
+- `127.0.0.1` のみで待ち受けますが認証機能はありません。同一 PC 上の他プロセスや他ユーザーからも操作できるため、リバースプロキシ等で外部公開しないでください。
+- すべての HTTP・MCP クライアントが同じ機器・押下状態・予約を共有します。`stop` は全クライアントの予約を取り消し、全入力を解除します。
+- 入力機器は接続した時点で全解除フレームを送信します。COM 番号と通信方式（`ch552` / `pokecon` / `3ds`）を確認してから指定してください。
+
+## 同梱物とドキュメント
+
+### ZIP 内のファイル構成
+
+| パス | 内容 |
+|---|---|
+| `iota.exe` | IOTA サーバー本体（Windows 11 x64） |
+| `README.md` | 本ガイド |
+| [LICENSE](LICENSE) | IOTA 本体のライセンス（MIT License） |
+| [iota.example.toml](iota.example.toml) | 全既定値とコメント付きの設定例 |
+| `docs/` | 設定・クライアント開発・API 定義のドキュメント（下表の 7 ファイル） |
+| `third-party/THIRD-PARTY.txt` | サードパーティ製クレートのライセンス本文・著作権表示および MPL-2.0 ソース取得先 |
+
+### 用途別ドキュメント
+
+| 用途 | ドキュメント |
+|---|---|
+| 設定項目、複数プロセス運用、終了処理、ログ照合 | [起動設定・終了・ログ](docs/settings.md) |
+| HTTP / MCP クライアント開発、エラー対処、互換性規則 | [クライアント開発ガイド](docs/client.md) |
+| 入力機器の指定、操作列、予約・取消・停止 | [入力 API と送信規則](docs/input.md) |
+| 映像・音声ストリーム受信、静止画取得、Ponkan の利用 | [映像・音声と Ponkan](docs/media.md) |
+| Windows カメラ（Media Foundation）と WASAPI 録音 | [Windows の映像・録音デバイス](docs/windows.md) |
+| HTTP API 定義（OpenAPI 3.1） | [docs/openapi.json](docs/openapi.json) |
+| MCP 12 ツール定義 | [docs/mcp-tools.json](docs/mcp-tools.json) |
+
+## トラブルシューティング
+
+| 症状 | 原因と対処 |
+|---|---|
+| `port 8000: ...` で起動できない | ポート 8000 が他のプロセスで使われています。TOML の `port` に別のポート番号を指定して起動してください。 |
+| 入力や予約を今すぐ止めたい | `POST http://127.0.0.1:8000/api/v1/input/stop`（本文 `{}`）または MCP の `stop` を実行すると、全予約の取消と全解除を行います。 |
+| 設定ファイル指定時に起動失敗する | stderr に出力された項目名と期待範囲を確認してください。書式誤り、未知項目、範囲外の値があると起動を拒否します（[起動設定・終了・ログ](docs/settings.md)）。 |
+| `mock.toml` やログを書き込めない | 展開先フォルダまたは `log.path` に書き込み権限がありません。書き込み可能なフォルダへ移すか、TOML の `[log]` で出力先を変更してください。 |
+| DLL エラーが出る・カメラが開けない | 起動には Windows の Media Foundation が必要です。カメラ・マイクのアクセス拒否（`0x80070005`）は Windows のプライバシー設定を確認してください（[Windows の映像・録音デバイス](docs/windows.md)）。Ponkan は x64 の D3XX ドライバーと `FTD3XX.dll` が別途必要です（[映像・音声と Ponkan](docs/media.md)）。 |
+
+## ライセンス
+
+### IOTA 本体
+
+MIT License（`Copyright (c) 2026 niart120`）。全文は [LICENSE](LICENSE) を確認してください。
+
+### サードパーティ製ライブラリ
+
+利用しているサードパーティ製クレートのライセンス本文と著作権表示は `third-party/THIRD-PARTY.txt` を確認してください。MPL-2.0 対象クレートの無改変ソースコード取得先（URL および SHA-256）も同ファイルに記載しています（ソースコード本体は同梱していません）。

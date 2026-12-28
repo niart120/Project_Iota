@@ -1,0 +1,4 @@
+interface:
+  display_name: "TDD Workflow"
+  short_description: "Rustの振る舞いの検証、TDD、競合や時刻依存テストの見直し"
+  default_prompt: "$tdd-workflow を使い、この変更を検出できる最小のテストと実機で確認すべき点を整理してください。"

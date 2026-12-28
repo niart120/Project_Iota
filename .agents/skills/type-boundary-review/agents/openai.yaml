@@ -1,0 +1,4 @@
+interface:
+  display_name: "Type Boundary Review"
+  short_description: "HTTP・MCPとRustの型境界を設計し、外部仕様と検証を揃える"
+  default_prompt: "$type-boundary-review を使い、このAPI変更の入力検証、エラー、時刻、互換性を確認してください。"

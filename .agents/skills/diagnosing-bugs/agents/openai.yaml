@@ -1,0 +1,4 @@
+interface:
+  display_name: "Diagnosing Bugs"
+  short_description: "記録と時刻から入力遅延、映像・音声の欠落、機器障害を切り分ける"
+  default_prompt: "$diagnosing-bugs を使い、この現象の原因を記録と再現条件から絞り込んでください。"

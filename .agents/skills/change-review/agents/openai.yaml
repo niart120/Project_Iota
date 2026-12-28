@@ -1,0 +1,4 @@
+interface:
+  display_name: "Change Review"
+  short_description: "入力・配信の変更差分を要求と照らし、回帰と責務の増加を調べる"
+  default_prompt: "$change-review を使い、この差分の影響を確認し、再現できる問題を優先して報告してください。"

@@ -1,0 +1,41 @@
+# 127.0.0.1 の待受ポート。1～65535
+port = 8000
+# 使用する系統のコメントを外す。mock はここで指定した系統のみ再接続可。
+# input = "mock"
+# video = "mock"
+# audio = "mock"
+# 映像・音声は list の devices 内の device を指定。入力は方式と COM 番号を確認して指定。
+# input = "ch552:COM3"
+mock_width = 1920
+mock_height = 1080
+mock_fps = 60
+
+# 1要求の展開後の命令数、全予約数、完了済み非同期結果の保持件数
+max_commands = 1024
+max_pending = 16384
+history = 10000
+# 時間はすべてマイクロ秒。照会上限、列挙・取得途絶・送信停滞・映像音声の解放待ち、未送信PCM、終了全体
+wait_us = 30000000
+timeout_us = 5000000
+audio_buffer_us = 500000
+shutdown_us = 10000000
+# MCP静止画の最大寸法と最終画像を含む枚数
+max_width = 640
+max_height = 480
+max_captures = 32
+
+[log]
+# 設定ファイルの親からの相対パス、または絶対パス
+path = "logs"
+level = "info" # off / error / warn / info
+access = false
+request = false
+execution = false
+observation = false
+images = false
+# 分割サイズはバイト。files は現行込み、runs は終了済み起動数
+diagnostics_bytes = 10485760
+access_bytes = 10485760
+events_bytes = 67108864
+files = 10
+runs = 10

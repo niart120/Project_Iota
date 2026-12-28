@@ -1,0 +1,506 @@
+//! シリアルポートは入力スレッドが接続から切断まで所有する。
+use super::{Capabilities, Port, State, TouchSize, invalid};
+use crate::{Error, Result, now};
+use std::{fmt, io::Write, time::Duration};
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum Protocol {
+    Mock,
+    Ch552,
+    PokeCon,
+    ThreeDs,
+}
+
+const SWITCH: &[&str] = &[
+    "Y", "B", "A", "X", "L", "R", "ZL", "ZR", "MINUS", "PLUS", "LS", "RS", "HOME", "CAPTURE",
+];
+// 下位4ビットは十字キー。bit13は未使用。
+const THREE_DS: &[&str] = &[
+    "A", "B", "X", "Y", "L", "R", "HOME", "START", "SELECT", "", "ZL", "ZR",
+];
+
+pub(super) fn known_button(name: &str) -> bool {
+    !name.is_empty() && (SWITCH.contains(&name) || THREE_DS.contains(&name))
+}
+
+impl Protocol {
+    pub(super) fn supports(self, name: &str) -> bool {
+        match self {
+            Self::Mock => known_button(name),
+            Self::ThreeDs => !name.is_empty() && THREE_DS.contains(&name),
+            Self::Ch552 | Self::PokeCon => SWITCH.contains(&name),
+        }
+    }
+    pub(super) fn capabilities(self) -> Capabilities {
+        let mut buttons: Vec<_> = SWITCH
+            .iter()
+            .chain(THREE_DS)
+            .copied()
+            .filter(|name| self.supports(name))
+            .collect();
+        buttons.sort_unstable();
+        buttons.dedup();
+        Capabilities {
+            buttons,
+            dpad: true,
+            sticks: ["left", "right"],
+            touch: self.touch().then_some(TouchSize {
+                width: 320,
+                height: 240,
+            }),
+        }
+    }
+    pub(super) fn touch(self) -> bool {
+        matches!(self, Self::Mock | Self::ThreeDs)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize)]
+#[serde(try_from = "String")]
+pub(crate) enum Target {
+    Mock,
+    Serial(SerialTarget),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct SerialTarget {
+    protocol: Protocol,
+    port: String,
+    // 既定値を明示した場合も、状態と記録には指定どおりに残す。
+    rate: Option<u32>,
+}
+
+impl SerialTarget {
+    fn baud_rate(&self) -> u32 {
+        self.rate.unwrap_or(match self.protocol {
+            Protocol::ThreeDs => 115200,
+            _ => 9600,
+        })
+    }
+}
+
+#[derive(Clone, serde::Serialize, schemars::JsonSchema)]
+#[serde(tag = "protocol", rename_all = "lowercase", deny_unknown_fields)]
+pub(super) enum InputTarget {
+    #[schemars(title = "Ch552Target")]
+    Ch552 {
+        #[schemars(with = "crate::operations::PortName")]
+        port: String,
+        #[schemars(extend("enum"=Target::CH552_RATES))]
+        baud_rate: u32,
+    },
+    #[schemars(title = "PokeConTarget")]
+    PokeCon {
+        #[schemars(with = "crate::operations::PortName")]
+        port: String,
+        #[schemars(extend("enum"=Target::POKECON_RATES))]
+        baud_rate: u32,
+    },
+    #[serde(rename = "3ds")]
+    #[schemars(title = "ThreeDsTarget")]
+    ThreeDs {
+        #[schemars(with = "crate::operations::PortName")]
+        port: String,
+        #[schemars(extend("enum"=Target::THREE_DS_RATES))]
+        baud_rate: u32,
+    },
+    #[serde(untagged)]
+    #[schemars(title = "MockTarget")]
+    Mock {
+        #[schemars(extend("const"="mock"))]
+        device: &'static str,
+    },
+}
+
+impl Target {
+    pub(crate) const CH552_RATES: &[u32] = &[9600];
+    pub(crate) const POKECON_RATES: &[u32] = &[9600, 19200, 38400, 57600, 115200];
+    pub(crate) const THREE_DS_RATES: &[u32] = &[9600, 19200, 57600, 115200];
+
+    fn resolved(&self) -> InputTarget {
+        let Self::Serial(s) = self else {
+            return InputTarget::Mock { device: "mock" };
+        };
+        let port = s.port.clone();
+        let baud_rate = s.baud_rate();
+        match s.protocol {
+            Protocol::Ch552 => InputTarget::Ch552 { port, baud_rate },
+            Protocol::PokeCon => InputTarget::PokeCon { port, baud_rate },
+            Protocol::ThreeDs => InputTarget::ThreeDs { port, baud_rate },
+            Protocol::Mock => unreachable!("serial target"),
+        }
+    }
+
+    fn protocol(&self) -> Protocol {
+        match self {
+            Self::Mock => Protocol::Mock,
+            Self::Serial(s) => s.protocol,
+        }
+    }
+
+    pub(crate) fn serial(protocol: &str, port: String, rate: Option<u32>) -> Result<Self> {
+        let (protocol, rates): (Protocol, &[u32]) = match protocol {
+            "ch552" => (Protocol::Ch552, Self::CH552_RATES),
+            "pokecon" => (Protocol::PokeCon, Self::POKECON_RATES),
+            "3ds" => (Protocol::ThreeDs, Self::THREE_DS_RATES),
+            _ => {
+                return Err(
+                    invalid("protocol は ch552、pokecon、3ds のいずれかです").at("/protocol")
+                );
+            }
+        };
+        if !valid_port(&port) {
+            return Err(invalid("COM1～COM65535 を指定してください").at("/port"));
+        }
+        if rate.is_some_and(|n| !rates.contains(&n)) {
+            return Err(invalid("この方式では指定した速度を使えません").at("/baud_rate"));
+        }
+        Ok(Self::Serial(SerialTarget {
+            protocol,
+            port,
+            rate,
+        }))
+    }
+}
+
+impl TryFrom<String> for Target {
+    type Error = String;
+
+    fn try_from(name: String) -> std::result::Result<Self, String> {
+        if name == "mock" {
+            return Ok(Self::Mock);
+        }
+        let bad =
+            || format!("input = {name:?}: mock または 方式:COM番号[:速度] を指定してください");
+        let (protocol, tail) = name.split_once(':').ok_or_else(bad)?;
+        let (port, rate) = match tail.split_once(':') {
+            Some((port, raw)) => {
+                let rate = raw.parse::<u32>().map_err(|_| bad())?;
+                if raw != rate.to_string() {
+                    return Err(bad());
+                }
+                (port, Some(rate))
+            }
+            None => (tail, None),
+        };
+        Self::serial(protocol, port.into(), rate)
+            .map_err(|e| format!("input = {name:?}: {}", e.detail))
+    }
+}
+
+impl Target {
+    fn protocol_name(&self) -> &'static str {
+        match self.protocol() {
+            Protocol::Mock => "mock",
+            Protocol::Ch552 => "ch552",
+            Protocol::PokeCon => "pokecon",
+            Protocol::ThreeDs => "3ds",
+        }
+    }
+}
+impl fmt::Display for Target {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.protocol_name())?;
+        if let Self::Serial(s) = self {
+            write!(f, ":{}", s.port)?;
+            if let Some(rate) = s.rate {
+                write!(f, ":{rate}")?;
+            }
+        }
+        Ok(())
+    }
+}
+
+fn valid_port(port: &str) -> bool {
+    port.strip_prefix("COM")
+        .and_then(|n| n.parse::<u16>().ok())
+        .is_some_and(|n| n > 0 && port == format!("COM{n}"))
+}
+
+// 列挙だけでファームウェアは判断できない。シリアルポートを開かずに OS の属性を返す。
+fn ports(detected: Vec<serialport::SerialPortInfo>) -> Vec<Port> {
+    let mut ports = Vec::new();
+    for info in detected {
+        let port = info.port_name.to_ascii_uppercase();
+        if !valid_port(&port) {
+            continue;
+        }
+        let (name, vid, pid) = match info.port_type {
+            serialport::SerialPortType::UsbPort(usb) => (
+                usb.product.filter(|name| !name.trim().is_empty()),
+                Some(format!("{:04X}", usb.vid)),
+                Some(format!("{:04X}", usb.pid)),
+            ),
+            serialport::SerialPortType::BluetoothPort => continue,
+            _ => (None, None, None),
+        };
+        ports.push(Port {
+            port,
+            name,
+            vid,
+            pid,
+        });
+    }
+    ports.sort_by(|a, b| {
+        a.port
+            .cmp(&b.port)
+            .then_with(|| b.vid.is_some().cmp(&a.vid.is_some()))
+    });
+    ports.dedup_by(|a, b| a.port == b.port);
+    ports
+}
+
+pub(super) fn list() -> Result<Vec<Port>> {
+    serialport::available_ports()
+        .map(ports)
+        .map_err(|e| Error::new(crate::Code::DeviceError, e))
+}
+
+pub(super) struct Device {
+    pub name: String,
+    pub target: InputTarget,
+    pub protocol: Protocol,
+    port: Option<Box<dyn serialport::SerialPort>>,
+    #[cfg(test)]
+    pub fail: bool,
+}
+
+impl Device {
+    pub fn open(target: &Target) -> Result<Self> {
+        let name = target.to_string();
+        let port = match target {
+            Target::Mock => None,
+            Target::Serial(s) => Some(
+                serialport::new(&s.port, s.baud_rate())
+                    .timeout(Duration::from_millis(250))
+                    .open()
+                    .map_err(|e| Error::new(crate::Code::DeviceError, format!("{name}: {e}")))?,
+            ),
+        };
+        Ok(Self {
+            name,
+            protocol: target.protocol(),
+            target: target.resolved(),
+            port,
+            #[cfg(test)]
+            fail: false,
+        })
+    }
+    pub fn check(&self) -> serialport::Result<()> {
+        if let Some(port) = &self.port {
+            port.bytes_to_read()?;
+        }
+        Ok(())
+    }
+    pub fn send(&mut self, state: &State) -> (i64, std::io::Result<()>) {
+        #[cfg(test)]
+        if self.fail {
+            return (now(), Err(std::io::Error::other("mock write failure")));
+        }
+        let Some(port) = &mut self.port else {
+            return (now(), Ok(()));
+        };
+        let bytes = encode(self.protocol, state);
+        let sent = now();
+        (sent, port.write_all(&bytes))
+    }
+}
+
+fn axis(value: i8) -> u8 {
+    let x = i32::from(value);
+    if x < 0 {
+        (128 - (-x * 128 + 50) / 100) as u8
+    } else {
+        (128 + (x * 127 + 50) / 100) as u8
+    }
+}
+fn slide(value: u8) -> u8 {
+    let n = f64::from(value);
+    (if value <= 128 {
+        255. - n * 127. / 128.
+    } else {
+        128. - (n - 128.) * 128. / 127.
+    })
+    .round_ties_even() as u8
+}
+fn cstick(value: u8) -> u8 {
+    if value == 127 {
+        0
+    } else {
+        value.wrapping_sub(128)
+    }
+}
+
+fn encode(protocol: Protocol, state: &State) -> Vec<u8> {
+    let [lx, ly] = state.left.map(axis);
+    let [rx, ry] = state.right.map(axis);
+    let hat = state.dpad as u8;
+    let mask = |names: &[&str]| {
+        names.iter().enumerate().fold(0u16, |bits, (i, name)| {
+            bits | (u16::from(state.buttons.contains(*name)) << i)
+        })
+    };
+    if protocol == Protocol::ThreeDs {
+        let [lo, hi] =
+            ((mask(THREE_DS) << 4) | [8, 12, 4, 6, 2, 3, 1, 9, 0][usize::from(hat)]).to_le_bytes();
+        let (touch, x, y) = match state.touch.as_deref().unwrap_or_default() {
+            [x, y] => (1, *x, *y),
+            _ => (0, 0, 0),
+        };
+        vec![
+            0xa1,
+            lo,
+            hi,
+            0xa2,
+            slide(lx),
+            slide(ly),
+            0xa4,
+            cstick(rx),
+            cstick(ry),
+            0xb2,
+            touch,
+            (x >> 8) as u8,
+            x as u8,
+            y as u8,
+        ]
+    } else {
+        let bits = mask(SWITCH);
+        if protocol == Protocol::Ch552 {
+            let [lo, hi] = bits.to_le_bytes();
+            vec![0xab, lo, hi, hat, lx, ly, rx, ry, 0, 0, 0]
+        } else {
+            format!(
+                "0X{:X} {hat:X} {lx:X} {ly:X} {rx:X} {ry:X}\r\n",
+                3 | bits << 2
+            )
+            .into_bytes()
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Protocol::*, *};
+    use crate::input::Dpad;
+
+    #[test]
+    fn detected_ports_have_no_inferred_protocol_and_keep_usb_metadata() {
+        use serialport::{SerialPortInfo, SerialPortType::*, UsbPortInfo};
+        let detected = |name: &str, kind| SerialPortInfo {
+            port_name: name.to_owned(),
+            port_type: kind,
+        };
+        let list = ports(vec![
+            detected("COM2", Unknown),
+            detected(
+                "com2",
+                UsbPort(UsbPortInfo {
+                    vid: 0xac,
+                    pid: 0x1e0f,
+                    product: Some("USB Serial".into()),
+                    manufacturer: None,
+                    serial_number: None,
+                }),
+            ),
+            detected("COM3", PciPort),
+            detected("COM4", BluetoothPort),
+            detected("COM0", Unknown),
+        ]);
+        assert_eq!(
+            serde_json::json!(list),
+            serde_json::json!([
+                {"port":"COM2","name":"USB Serial","vid":"00AC","pid":"1E0F"},
+                {"port":"COM3","name":null,"vid":null,"pid":null}
+            ])
+        );
+    }
+    #[test]
+    fn advertised_controls_match_the_protocol() {
+        for protocol in [Ch552, PokeCon, ThreeDs, Mock] {
+            let caps = protocol.capabilities();
+            for button in SWITCH.iter().chain(THREE_DS) {
+                assert_eq!(caps.buttons.contains(button), protocol.supports(button));
+            }
+            assert_eq!(caps.touch.is_some(), matches!(protocol, ThreeDs | Mock));
+            assert!(caps.dpad);
+            assert_eq!(caps.sticks, ["left", "right"]);
+        }
+    }
+    #[test]
+    fn ports_are_explicit_and_baud_rates_match_firmware() {
+        for (name, protocol, baud) in [
+            ("3ds:COM43", ThreeDs, 115200),
+            ("pokecon:COM1", PokeCon, 9600),
+            ("pokecon:COM1:38400", PokeCon, 38400),
+            ("ch552:COM65535", Ch552, 9600),
+            ("3ds:COM43:115200", ThreeDs, 115200),
+        ] {
+            let target = Target::try_from(name.to_owned()).unwrap();
+            assert_eq!(target.to_string(), name);
+            let info = serde_json::json!(target.resolved());
+            assert_eq!(info["baud_rate"], baud);
+            assert_eq!(info["protocol"], name.split(':').next().unwrap());
+            assert_eq!(info["port"], name.split(':').nth(1).unwrap());
+            let Target::Serial(s) = target else { panic!() };
+            assert_eq!((s.protocol, s.baud_rate()), (protocol, baud));
+        }
+        for bad in [
+            "ch552:COM3:115200",
+            "3ds:COM2:38400",
+            "pokecon:COM0",
+            "3ds:COM+2",
+            "mock:COM2",
+            "3ds:COM02",
+            "3ds:COM2:09600",
+            "3ds:COM2:+9600",
+            "3ds:COM2:9600:9600",
+            "3ds:COM2:",
+            "ch552:COM2\0",
+        ] {
+            assert!(Target::try_from(bad.to_owned()).is_err(), "{bad}");
+        }
+    }
+    #[test]
+    fn neutral_frames() {
+        let s = State::default();
+        assert_eq!(
+            encode(Ch552, &s),
+            [0xab, 0, 0, 8, 128, 128, 128, 128, 0, 0, 0]
+        );
+        assert_eq!(encode(PokeCon, &s), b"0X3 8 80 80 80 80\r\n");
+        assert_eq!(
+            encode(ThreeDs, &s),
+            [0xa1, 0, 0, 0xa2, 128, 128, 0xa4, 0, 0, 0xb2, 0, 0, 0, 0]
+        );
+    }
+    #[test]
+    fn complete_frames() {
+        let mut s = State {
+            left: [-100, 100],
+            right: [-50, 50],
+            dpad: Dpad::UpRight,
+            ..Default::default()
+        };
+        for name in ["A", "PLUS", "CAPTURE"] {
+            s.buttons.insert(name.into());
+        }
+        assert_eq!(
+            encode(Ch552, &s),
+            [0xab, 4, 0x22, 1, 0, 255, 64, 192, 0, 0, 0]
+        );
+        assert_eq!(encode(PokeCon, &s), b"0X8813 1 0 FF 40 C0\r\n");
+        s.buttons.clear();
+        for name in ["A", "START"] {
+            s.buttons.insert(name.into());
+        }
+        s.left = [-50, 50];
+        s.right = [-1, 100];
+        s.touch = Some(vec![319, 239]);
+        assert_eq!(
+            encode(ThreeDs, &s),
+            [
+                0xa1, 0x1c, 8, 0xa2, 192, 63, 0xa4, 0, 127, 0xb2, 1, 1, 63, 239
+            ]
+        );
+    }
+}

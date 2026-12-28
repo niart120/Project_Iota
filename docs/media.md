@@ -1,0 +1,266 @@
+# 映像・音声と Ponkan
+
+映像・音声の機器列挙、接続、連続ストリーム受信、PCM 形式、静止画取得、Ponkan の共有と解放待ちを説明します。Windows 汎用カメラと WASAPI の詳細は [Windows の映像・録音デバイス](windows.md) を参照してください。
+
+## 接続から受信まで
+
+同一 PC の `http://127.0.0.1:8000/api/v1/` を使用します。`POST` にはすべて `Content-Type: application/json` と本文（引数なしは `{}`）を付けます。
+
+1. **列挙**: `POST video/list` または `POST audio/list` に `{}` を送ります。
+   - `devices` に `device`（接続用識別子）と `name`（表示名）の配列が返ります。
+   - 一部の取得方式を列挙できなくても、取得できた他方式の候補を `devices` に返し、失敗理由を `warnings` 配列と診断ログに残します。
+2. **接続**: `POST video/connect` / `POST audio/connect` に `{"device": "<list の device>"}` を渡します。
+   - 模擬機器は TOML で該当系統に `"mock"` を指定して起動した場合だけ `{"device": "mock"}` で再接続できます。
+   - 既に接続中なら `409 already_connected` です（起動時接続も同じ）。切替時は先に `disconnect` を呼びます。
+3. **状態確認**: `POST video/status` / `POST audio/status` で `status`、`device`、`error`、`format` を確認します。
+   - `status` は `disconnected` / `connecting` / `connected` / `releasing` / `failed`。
+   - `connecting` と `releasing` は完了を待って再照会します（`releasing` 中も `error` が残る場合があります）。`format` が入るのは `connected` のときだけです。
+   - 異常停止（`failed`）時は `device` と `error` が残り、`format` は `null` になります。原因を確認してから明示的に再接続してください。未接続状態での `disconnect` も成功し、異常表示を消去します。
+4. **形式と世代の取得**: `POST video/format` / `POST audio/format` で配信形式と接続世代（`generation`）を取得します。
+   - 映像の例: `{"generation": "8cf2-g1", "width": 1920, "height": 1080, "fps": 60.0, "pixel_format": "bgr24"}`
+   - 音声の例: `{"generation": "8cf2-g2", "rate": 48000, "channels": 2, "sample": "s16le"}`
+   - 音声形式は取得元により異なるため、映像から推定せず必ず `audio/format` で確認してください。
+5. **連続配信の受信**: 取得した `generation` をクエリに付けて `GET video/stream?generation=...` / `GET audio/stream?generation=...` を開きます。
+   - 応答本文は機器が接続されている間ずっと続きます。**本文全体を一括読み込みせず、チャンク単位で読み進めてください。**
+   - HTTP チャンクの境界はフレームやサンプル組の境界と一致しません。映像は `width × height × 3` バイト、音声は `1 サンプルのバイト数 × channels` バイトの単位で区切り、末尾の不完全な端数は破棄します。
+
+### 接続世代と再接続
+
+- `generation` は接続ごと・サーバー起動ごとに発行される文字列です（上の例は短縮表記）。`format` が返した値をそのまま URL エンコードして渡します。
+- 照会後に取得元が変わっていれば `409 format_changed`、切断中なら `409 disconnected` を返します。クエリを省略すると接続時点の世代が使われ、応答ヘッダー `X-Iota-Generation` で確認できます。
+- 配信が終了（EOF）または `409 format_changed` になったら、`status` で機器状態を確認し（必要なら明示的に再接続し）、`format` で新しい形式と世代を再取得してからストリームへ再接続します。サーバー再起動をまたぐ場合も同じです。
+
+## ストリームの受信例
+
+### FFmpeg
+
+模擬映像（1920×1080・60 fps）と模擬音声（48 kHz・2ch・`s16le`）を受け取る例です。
+
+```powershell
+$base = 'http://127.0.0.1:8000/api/v1'
+$opts = @{ Method = 'Post'; ContentType = 'application/json'; Body = '{}' }
+$vg = (Invoke-RestMethod @opts "$base/video/format").generation
+$ag = (Invoke-RestMethod @opts "$base/audio/format").generation
+
+ffmpeg -f rawvideo -pixel_format bgr24 -video_size 1920x1080 -framerate 60 -i "$base/video/stream?generation=$vg" -frames:v 1 frame.png
+ffmpeg -f s16le -ar 48000 -ac 2 -i "$base/audio/stream?generation=$ag" -t 5 audio.wav
+```
+
+### Python 標準ライブラリ（連続受信・再接続）
+
+本文全体を読み込まずに映像（BGR24）と音声（PCM）を規定サイズ単位で読み取り、ストリーム終了や `409 format_changed` で形式・世代を再取得する最小パターンです。
+
+```python
+import json
+from urllib.error import HTTPError
+from urllib.parse import urlencode
+from urllib.request import Request, urlopen
+
+BASE = "http://127.0.0.1:8000/api/v1"
+SAMPLE_BYTES = {"u8": 1, "s16le": 2, "s24le": 3, "s32le": 4, "f32le": 4, "f64le": 8}
+
+def post(path):
+    req = Request(f"{BASE}/{path}", b"{}", {"Content-Type": "application/json"})
+    with urlopen(req, timeout=10) as res:
+        return json.load(res)
+
+def read_exact(stream, size):
+    buf = bytearray()
+    while len(buf) < size:
+        chunk = stream.read(size - len(buf))
+        if not chunk:
+            return None  # EOF: 末尾の不完全データは破棄
+        buf.extend(chunk)
+    return bytes(buf)
+
+def stream_video(max_frames=3):
+    received = 0
+    while received < max_frames:
+        info = post("video/format")
+        frame_bytes = info["width"] * info["height"] * 3
+        url = f"{BASE}/video/stream?{urlencode({'generation': info['generation']})}"
+        try:
+            with urlopen(url, timeout=10) as res:
+                while received < max_frames:
+                    frame = read_exact(res, frame_bytes)
+                    if frame is None:
+                        break  # 切断・世代交代時は format を再取得
+                    received += 1
+                    print("video", res.headers["X-Iota-Generation"], len(frame))
+        except HTTPError as e:
+            if e.code == 409 and json.loads(e.read()).get("code") == "format_changed":
+                continue  # 世代が変わったので形式を再取得
+            raise
+
+def stream_audio(max_blocks=5, frames_per_block=480):
+    received = 0
+    while received < max_blocks:
+        info = post("audio/format")
+        unit = SAMPLE_BYTES[info["sample"]] * info["channels"]
+        block_bytes = unit * frames_per_block
+        url = f"{BASE}/audio/stream?{urlencode({'generation': info['generation']})}"
+        try:
+            with urlopen(url, timeout=10) as res:
+                while received < max_blocks:
+                    block = read_exact(res, block_bytes)
+                    if block is None:
+                        break
+                    received += 1
+                    print("audio", res.headers["X-Iota-Generation"], info["rate"], len(block))
+        except HTTPError as e:
+            if e.code == 409 and json.loads(e.read()).get("code") == "format_changed":
+                continue
+            raise
+```
+
+機器自体が切断・異常停止している場合は `video/format` や `audio/format` が `409 disconnected` になります。`status` で原因を確認し、復旧後に明示的に `connect` してから再開してください。
+
+### 生成クライアント
+
+生成クライアントの検証手順はリポジトリの `docs/acceptance-plan.md`（生成クライアントの検証）を参照してください。以下は対象機器が接続済みの場合の例です。
+
+#### Python（`openapi-python-client`）
+
+`video_observe.sync_detailed` で静止画を `content` から取得できます。`video_stream` / `audio_stream` の自動生成メソッドは本文全体を読み切るため、連続配信には `get_httpx_client().stream` を使います。
+
+```python
+from iota_client import Client, models as m
+from iota_client.api.video import video_format, video_observe
+
+with Client(base_url="http://127.0.0.1:8000/api/v1") as client:
+    shot = video_observe.sync_detailed(client=client, body=m.Observe(after_us=0))
+    if shot.status_code != 200:
+        raise RuntimeError(shot.parsed)
+    print(shot.headers["X-Iota-At-Us"], len(shot.content))
+
+    info = video_format.sync(client=client, body=m.Empty())
+    if isinstance(info, m.Problem):
+        raise RuntimeError(info.code, info.detail)
+    size = info.width * info.height * 3
+    with client.get_httpx_client().stream(
+        "GET", "/video/stream", params={"generation": info.generation}, timeout=10
+    ) as response:
+        if response.status_code != 200:
+            raise RuntimeError(response.status_code, response.read())
+        frame = next(response.iter_bytes(chunk_size=size), b"")
+        if len(frame) == size:
+            print("BGR24", len(frame))
+```
+
+#### TypeScript（`openapi-typescript` + `openapi-fetch`）
+
+`openapi-fetch` は既定で JSON として解釈するため、静止画は `parseAs: "arrayBuffer"`、連続配信は `parseAs: "stream"` を指定します。失敗時は `error` から `Problem` を読めます。
+
+```typescript
+import createClient from "openapi-fetch";
+import type { paths } from "./schema.js";
+
+const client = createClient<paths>({ baseUrl: "http://127.0.0.1:8000/api/v1" });
+const shot = await client.POST("/video/observe", {
+  body: { format: "png" as const, after_us: 0 },
+  parseAs: "arrayBuffer",
+});
+if (!shot.data) throw shot.error;
+console.log(shot.response.headers.get("X-Iota-At-Us"), shot.data.byteLength);
+
+const info = await client.POST("/video/format", { body: {} });
+if (!info.data) throw info.error;
+const { generation, width, height } = info.data;
+const stream = await client.GET("/video/stream", {
+  params: { query: { generation } },
+  parseAs: "stream",
+});
+if (!stream.data) throw stream.error;
+
+const reader = stream.data.getReader();
+try {
+  const frame = new Uint8Array(width * height * 3);
+  let pos = 0;
+  while (pos < frame.length) {
+    const { value, done } = await reader.read();
+    if (done) throw new Error("1 フレームの受信前に配信が終了しました");
+    const part = value.subarray(0, frame.length - pos);
+    frame.set(part, pos);
+    pos += part.length;
+  }
+  console.log("BGR24", pos);
+} finally {
+  await reader.cancel();
+}
+```
+
+上は 1 フレームだけ受け取って閉じる例です。連続して読む場合は、チャンクで読み越した分を次フレームの先頭へ引き継いでください（音声もサンプル組の途中で区切られることがあります）。
+
+## PCM の読み方
+
+`sample` は 1 チャンネル分の表現を示します。複数バイトの値はすべてリトルエンディアンです。
+
+| `sample` | 表現 | バイト数 | 無音時の埋め値（1 バイトごと） |
+|---|---|---:|---|
+| `u8` | 符号なし整数 | 1 | `0x80` |
+| `s16le` | 符号付き整数 | 2 | `0x00` |
+| `s24le` | 符号付き整数 | 3 | `0x00` |
+| `s32le` | 符号付き整数 | 4 | `0x00` |
+| `f32le` | 単精度浮動小数点数 | 4 | `0x00` |
+| `f64le` | 倍精度浮動小数点数 | 8 | `0x00` |
+
+同時刻の全チャンネルを 1 組とし、`バイト数 × channels` バイトで区切ります（例: 6ch の `s24le` は 18 バイトで 1 組）。受信途中で余ったバイトは次の読み取り分とつなぎます。`rate` は 1 秒あたりの組数で、小数になる場合があります。
+
+## 静止画の取得
+
+`POST /api/v1/video/observe` に `{}` を送ると最新の原寸 PNG を返します。条件を指定する例: `{"format": "raw", "max_width": 640, "after_us": 12345678, "wait_us": 500000}`（12,345,678 µs より後の画像を最大 500 ms 待ち、幅 640 以下の BGR24 を取得）。
+
+応答ヘッダーに `X-Iota-Width`、`X-Iota-Height`、`X-Iota-At-Us`、`X-Iota-Generation` が付きます。
+
+- 待機条件
+  - `after_us` 省略かつ正の `wait_us`: 要求時刻より後の画像を待機
+  - 両方省略、または `wait_us: 0` のみ: 即時取得（未到着なら `no_frame`）
+  - 時間内に条件を満たさない場合は `frame_not_ready`、待機中の切断は `disconnected`
+- 同一 µs に複数枚届いた場合は最後の画像を保持します（指定時刻ちょうどの画像は待機条件を満たしません）。
+- 縮小は指定上限を原寸で制限し、縦横比を保って整数寸法に切り捨てます（各辺最小 1 px、最近傍の切り捨て座標を参照）。取得時刻は縮小・PNG 化前の値を維持します。
+- HTTP の PNG と MCP の画像は同じ処理で RGB 8 ビット PNG にします。画像保存が有効な場合、PNG 応答はそのまま保存し、RAW 応答は記録スレッドで PNG 化します（応答は `Fast`、RAW からの保存は `Balanced` を使うため、同じ画素でも圧縮後のバイト列は異なり得ます）。
+
+## Ponkan の利用
+
+### 事前準備（未同梱）
+
+1. D3XX x64 ドライバー 1.3.0.10 以降をインストールします。
+2. 対応する x64 版の `FTD3XX.dll` を `iota.exe` と同じフォルダ、または `System32` に配置します。
+3. Ponkan を占有する別アプリを終了し、接続前に 3DS 本体の電源を入れて画面を表示します。
+
+### 識別子と共有
+
+- シリアル番号がある機器は `ponkan:serial:<各バイトの小文字 16 進>`、空なら `ponkan:index:<D3XX 列挙番号>`（抜き差しで変動）で指定します。重複するシリアル番号での接続は拒否します。
+- 同じ識別子の映像と音声は 1 つの `ponkan-device` 接続と取得スレッドを共有します。片方が利用中でも、もう片方の一覧に同一機器が表示されます。
+- 片方だけ切断しても他方が利用中ならハンドルを維持し、最後の系統を切断した時点で解放します。解放完了までは映像・音声どちらから同じ Ponkan を指定しても `409 device_releasing` になります。
+- 共通の取得エラー時は両系統を終了しますが、片方だけの途絶はその系統の配信・観測だけを終了します。接続直後などに起きる `Packet`（転送長異常）はその回だけ捨て、`WaitTimeout` でも次を読み続けます（有効な転送がなければ取得途絶タイマーが働きます）。自動再接続は行いません。
+
+### 映像・音声形式
+
+| 項目 | 仕様 |
+|---|---|
+| 取得時刻 | 同一転送の `captured_at_100ns` を 10 で割り、端数を切り捨てた µs |
+| 映像 | 上画面 400×240 と下画面 320×240 を中央揃えで縦に合成した 400×480 の BGR24（公称 60 fps は目安。実際の送信は取得に追随） |
+| 音声 | `67,027,964 / 2,048` Hz（約 32,728.498 Hz）、ステレオ `s16le`（再サンプリングなし。PCM のない転送では音声途絶タイマーをリセットしない） |
+
+## バッファと計測
+
+- 取得スレッドはネットワーク書き込みを待ちません。
+  - 映像: 最新 1 枚のみ共有し、送信側は直前に送ったものより新しい 1 枚を選びます。
+  - 音声: 受信者ごとにバイト位置を管理し、共有バッファ容量を超過して遅れた受信者だけを最古の残存位置へ進めます。
+- 音声バッファ容量は `audio_buffer_us × rate / 1,000,000` の端数切り捨て（最小 1 組）です。HTTP 層や OS に引き渡し済みのデータは容量に含めません。
+- 取得途絶は、接続開始→初期化完了、初期化完了→初回データ、以降の各データ到着間隔を `timeout_us` で監視します。
+- 模擬信号には計測用の連番と取得時刻を埋め込んでいます（縮小前の RAW と PCM のみ。実機信号には入れません）。
+  - 模擬映像: 色帯上に十進連番を描画し、1 枚の先頭 128 バイトの最下位 1 ビットに埋め込み
+  - 模擬音声: 48 kHz ステレオ `s16le` の 1 kHz 正弦波を 480 組ずつ生成し、先頭 128 サンプル（左右交互 64 組、区間先頭から 0, 2, …, 254 バイト目）の最下位 1 ビットに埋め込み
+  - ビット配置: 前半 64 ビットが 0 始まりの連番（`u64`）、後半 64 ビットが QPC 取得時刻 µs（`i64`）（いずれも下位ビット順）
+
+## 切断と解放待ち
+
+明示切断（`disconnect`）では対象系統の配信と観測を終了します。共有中のもう片方が利用を続ける場合はその場で切断成功を返します。切断成功時の応答は操作した世代の結果（`status: "disconnected"`、`device`・`error`・`format` は `null`）を返すため、直後に別要求が再接続していた場合は `status` で現在値を確認してください。
+
+最後の利用系統を切断すると、取得スレッドの機器解放を最長 `timeout_us` 待ちます。同じ系統への重複切断は最初の期限と結果を共有し、通信が途切れても解放を継続します。
+
+- 期限内に取得側が読み取り・解放エラーを報告すると HTTP `503`（`device_error`）、期限超過は HTTP `503`（`release_timeout`）を返します。Windows の終了 API 失敗時の詳細は [停止と解放処理](windows.md#停止と解放処理) を参照してください。
+- 期限超過後も取得側の終了までは同じ系統に再接続できません（`409 device_releasing`）。後から解放が終わっても状態照会に異常が残るため、終了後に明示 `disconnect` で状態を消去するか、明示 `connect` で新世代を開始してください。
+- サーバー終了時はプロセス全体の `shutdown_us`（[起動設定・終了・ログ](settings.md)）で解放待ちを制限します。
