@@ -49,3 +49,5 @@ cargo soak target/candidate/iota-v1.0.0-windows-x64.zip target/latency-150 150
 | HTTP PNG | 2.265 | 2.605 | 2.877 |
 
 静止画の p99 は参考値。HTTP RAW の p99 は両試行とも 20 ms を超えた。
+
+予約入力のタイマー待機と即時入力の処理区間は[入力遅延の調査](input-latency.md)を参照。
