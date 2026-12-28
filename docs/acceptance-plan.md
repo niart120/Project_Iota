@@ -31,15 +31,31 @@
 
 共通検査では実機を列挙・接続しない。列挙処理を変更したら、追加試験で対象機器の HTTP・MCP 一覧を照合する。検査ツール自体の単体テストは配布判定に含めない。
 
+### 配布 ZIP の共通検査
+
+[ビルド・品質検査](../README.md#サーバー開発)に続き、リポジトリ直下で対象 ZIP を指定する。以下は同じ版を再梱包する場合の例。出力先に同名の配布物があるときは別のディレクトリを選ぶ。
+
+```powershell
+cargo xtask package target/candidate
+cargo xtask verify target/candidate/iota-v1.0.0-windows-x64.zip
+```
+
+`verify` は ZIP と同じ場所にある `.zip.sha256`、製品の版番号、同梱物の過不足・重複、CRC、ライセンス表示ファイルが空でないことを確認する。新しい一時ディレクトリに展開し、ZIP と EXE の SHA-256 を表示する。設定なし、同梱設定例、模擬機器の順に起動し、それぞれ Ctrl+Break で正常終了させる。設定例に機器指定があれば、その設定で起動する前に中止する。
+
+模擬試験では 320×180 の PNG を復号し、BGR24 映像 1 枚分と 48 kHz・ステレオの s16le 音声 480 サンプル組以上を受信する。MCP の `dispatch` で A を押し、60 秒後の自動解除を予約する。HTTP で押下と残り 1 命令を確認したら直ちに MCP の `stop` を呼び、HTTP で初期状態と予約 0 件への復帰を確認する。
+
+終了コード 0 はこの範囲の成功を示す。依存更新に伴うライセンス原文・著作権表示や MPL ソース取得先の照合、変更した文書・リンクの確認、変更別の追加試験は別途行う。
+
 ### 検査ツールの移行方針
 
-[配布物の生成](../README.md#サーバー開発)には `cargo xtask package` を使う。共通検査・性能測定も順次 Rust と Cargo に移行する。Python と TypeScript は外部クライアントの互換性検査に、Python は実機の取得・復旧確認にも使う。移行前の契約・異常系を機器なしで確認するときは `contract.py` と `failures.py` に `--mock-only` を指定する。
+配布物の生成と共通検査には Rust と Cargo を使う。性能測定は移行まで既存スクリプトを使う。Python と TypeScript は外部クライアントの互換性検査に、Python は実機の取得・復旧確認にも使う。
 
 | 対象 | 移行時に残す検査 |
 |---|---|
 | `cargo xtask package`（移行済み） | 製品のビルド結果から依存物を選び、ライセンス原文と著作権表示を収録する。生成時にビルド環境のパス残存と ZIP の CRC を検査し、ZIP と EXE の SHA-256 を表示する。配布時には実際の ZIP の同梱物と依存物の表示も照合する |
-| `contract.py`・`failures.py`・`input_capacity.py` | Rust の既存検査と照合し、満杯時の停止、通信停滞や記録障害の影響、終了処理など不足する挙動を Rust で検査する。外部からのスキーマ検証と SDK 連携は残す |
-| `capture_check.py`・`clients/` | 実機の明示選択と復旧、生成クライアントの動作確認。負荷試験から独立して実行できるようにする |
+| `cargo test --locked`・`cargo xtask verify`（移行済み） | 満杯時の停止・終了は容量を下げて検証する。通信停滞・記録障害の隔離と終了時の全解除は Rust テストで、展開版の基本操作は共通検査で確認する |
+| `contract.py` | 実機を列挙せず、展開版の OpenAPI と応答、Python MCP SDK から見たツール定義・実行結果を検査する |
+| `capture_check.py`・`clients/` | 実機の明示選択と復旧、生成クライアントの動作確認。起動・通信処理は `client_runtime.py` を使い、負荷試験から独立して実行する |
 | `soak.py`・`report.py` | 指定時間の並行負荷、計測条件と完走の確認、進捗、全期間の統計、生標本と資源の時系列。既知の標本と従来の測定結果で集計を照合する |
 
 性能測定では、早期送信・欠落・中断を区別して記録する。長時間の傾向やログ保持は測定記録と実ファイルから担当者が確認する。HTML、時間帯別の自動判定、8 時間専用の判定、旧形式の読み込みは移植しない。初回受入の条件と過去の検証実績は維持する。
@@ -77,10 +93,10 @@ OpenAPI・MCP 定義や引数・応答を変更したときは、配布用の `d
 ```powershell
 npm install --no-save --ignore-scripts --prefix target/clients openapi-typescript@7.13.0 openapi-fetch@0.15.2 typescript@5.9.3 @modelcontextprotocol/sdk@1.32.3 @types/node@24.19.5
 uv run --no-project --with openapi-python-client==0.30.0 python -B -X utf8 scripts/clients/check.py $exe
-uv run --no-project --with openapi-spec-validator --with mcp==2.4.1 python -B -X utf8 scripts/contract.py $exe --mock-only
+uv run --no-project --with openapi-spec-validator --with mcp==2.4.1 python -B -X utf8 scripts/contract.py $exe
 ```
 
-- **対象**: Python（`openapi-python-client`、警告禁止生成）、TypeScript（`openapi-typescript` / `openapi-fetch` および `@modelcontextprotocol/sdk`、`tsc --strict` 検査）、および OpenAPI 仕様検証とモック契約検査（`scripts/contract.py --mock-only`）。
+- **対象**: Python（`openapi-python-client`、警告禁止生成）、TypeScript（`openapi-typescript` / `openapi-fetch` および `@modelcontextprotocol/sdk`、`tsc --strict` 検査）、および OpenAPI 仕様検証とモック契約検査（`scripts/contract.py`）。いずれも展開した EXE と同じディレクトリの `docs/openapi.json` を使用する。
 - **確認範囲**: 模擬機器での接続・切断、相対列・絶対列・照会・停止・取得状態の再適用、軸範囲エラーの `pointer`、未知のエラーコード・補足項目の扱い、静止画・連続配信・世代不一致（`409 format_changed`）。実機シリアルポートの開閉や実機列挙は含みません。
 
 ### 配布判定と記録

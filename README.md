@@ -100,11 +100,16 @@ cargo test --locked export_contract -- --ignored
 
 # 配布 ZIP とチェックサムの作成（既定の出力先は dist/）
 cargo xtask package
+
+# 配布 ZIP の展開・起動・模擬機器による HTTP / MCP 検査
+cargo xtask verify dist/iota-v1.0.0-windows-x64.zip
 ```
 
 製品と開発ツール `xtask` は Cargo ワークスペースと `Cargo.lock` を共有します。通常の `cargo build` と `cargo test` は製品だけを対象にします。
 
 `cargo xtask package` は製品を release ビルドし、`iota-v1.0.0-windows-x64.zip` と `.zip.sha256` を作成します。ファイル名のバージョンは製品の `Cargo.toml` に従います。どちらかが既にある場合は上書きせず終了します。同じ版を再梱包するときは `cargo xtask package target/candidate` のように別の出力先を指定してください。
+
+`cargo xtask verify` は指定した ZIP 内の EXE を実行します。自分で作成した信頼できる ZIP と、その隣の `.zip.sha256` を使用してください。既定ポート 8000 と設定例のポートを空け、Ctrl+Break を送れる Windows コンソールから実行します。実機の列挙・接続は行いません。[配布時の検証](docs/acceptance-plan.md#完成後の配布時の検証)に、検査範囲と追加試験の選び方を記載しています。
 
 HTTP や MCP の定義を変更した場合は、`export_contract` で [docs/openapi.json](docs/openapi.json) と [docs/mcp-tools.json](docs/mcp-tools.json) を更新し、差分を確認してから通常の `cargo test --locked` で一致検査を通してください。
 
