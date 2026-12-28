@@ -6,6 +6,10 @@ license = "MIT"
 publish = false
 description = "Local game I/O proxy for AI agents and automation clients"
 
+[workspace]
+members = ["xtask"]
+resolver = "3"
+
 [[bin]]
 name = "iota"
 path = "src/main.rs"

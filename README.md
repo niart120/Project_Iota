@@ -82,7 +82,7 @@ MCP の Streamable HTTP URL は `http://127.0.0.1:8000/mcp` です。実機を�
 
 ## サーバー開発
 
-IOTA 本体をソースからビルド・梱包する手順です。Rust stable（2024 edition、`x86_64-pc-windows-msvc`）、MSVC リンカーおよび Windows SDK（Visual Studio Build Tools 等）が必要です。配布 ZIP の作成には Python 3.12 以上を使用します。
+IOTA 本体をソースからビルド・梱包する手順です。Rust stable（2024 edition、`x86_64-pc-windows-msvc`）、MSVC リンカーおよび Windows SDK（Visual Studio Build Tools 等）が必要です。リポジトリ直下で実行してください。
 
 ```powershell
 # ビルド・CLI 確認
@@ -92,15 +92,19 @@ cargo run --locked -- --version
 
 # 書式・静的解析・テスト
 cargo fmt --all -- --check
-cargo clippy --locked --all-targets -- -D warnings
+cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo test --locked
 
 # HTTP / MCP 契約定義の生成（機器接続不要）
 cargo test --locked export_contract -- --ignored
 
-# 配布 ZIP の作成（リポジトリ直下で実行、dist/iota-v1.0.0-windows-x64.zip を出力）
-python scripts/package.py
+# 配布 ZIP とチェックサムの作成（既定の出力先は dist/）
+cargo xtask package
 ```
+
+製品と開発ツール `xtask` は Cargo ワークスペースと `Cargo.lock` を共有します。通常の `cargo build` と `cargo test` は製品だけを対象にします。
+
+`cargo xtask package` は製品を release ビルドし、`iota-v1.0.0-windows-x64.zip` と `.zip.sha256` を作成します。ファイル名のバージョンは製品の `Cargo.toml` に従います。どちらかが既にある場合は上書きせず終了します。同じ版を再梱包するときは `cargo xtask package target/candidate` のように別の出力先を指定してください。
 
 HTTP や MCP の定義を変更した場合は、`export_contract` で [docs/openapi.json](docs/openapi.json) と [docs/mcp-tools.json](docs/mcp-tools.json) を更新し、差分を確認してから通常の `cargo test --locked` で一致検査を通してください。
 
