@@ -17,6 +17,7 @@ struct Distribution {
     median: i64,
     p95: i64,
     p99: i64,
+    p999: i64,
     max: i64,
 }
 
@@ -25,13 +26,14 @@ fn distribution(mut samples: Vec<i64>) -> Option<Distribution> {
     samples.sort_unstable();
     let max = *samples.last()?;
     let n = samples.len();
-    let rank = |p: usize| samples[(n * p).div_ceil(100) - 1];
+    let rank = |per_mille: usize| samples[(n * per_mille).div_ceil(1_000) - 1];
     Some(Distribution {
         n,
         early: samples.partition_point(|v| *v < 0),
-        median: rank(50),
-        p95: rank(95),
-        p99: rank(99),
+        median: rank(500),
+        p95: rank(950),
+        p99: rank(990),
+        p999: rank(999),
         max,
     })
 }
@@ -286,6 +288,19 @@ impl Trial<'_> {
             "cpu_cores":cpu_cores
         }))
     }
+}
+
+#[test]
+fn p999_uses_nearest_rank_without_affecting_verdicts() {
+    let short = distribution((1..=999).collect()).unwrap();
+    assert_eq!(short.p999, short.max);
+
+    let mut samples = vec![1_000; 998];
+    samples.extend([50_000, 30_000]);
+    let stats = distribution(samples).unwrap();
+    assert_eq!((stats.p99, stats.p999, stats.max), (1_000, 30_000, 50_000));
+    assert!(!stats.exceeds_input());
+    assert!(!stats.exceeds_media());
 }
 
 #[test]
