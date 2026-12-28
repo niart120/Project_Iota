@@ -29,7 +29,8 @@ fn version_rejects_extra_arguments() {
 fn invalid_configuration_precedes_port_binding() {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
-    let path = std::env::temp_dir().join(format!("iota-bad-{}-{port}.toml", std::process::id()));
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("invalid.toml");
     for (setting, key) in [
         ("unknown=1", "unknown"),
         ("mock_width=0", "mock_width"),
@@ -51,7 +52,6 @@ fn invalid_configuration_precedes_port_binding() {
         let msg = String::from_utf8_lossy(&output.stderr);
         assert!(msg.contains(key), "{msg}");
     }
-    std::fs::remove_file(path).unwrap();
 }
 
 #[test]

@@ -436,7 +436,7 @@ mod tests {
             ("SELECT", 0, 0x1000),
         ];
         for protocol in [Ch552, PokeCon, ThreeDs, Mock] {
-            let caps = protocol.capabilities();
+            let mut caps = protocol.capabilities();
             let mut expected = Vec::new();
             for &(name, switch, ds) in buttons {
                 let supported = match protocol {
@@ -449,6 +449,7 @@ mod tests {
                     expected.push(name);
                 }
             }
+            caps.buttons.sort_unstable();
             expected.sort_unstable();
             assert_eq!(caps.buttons, expected);
             assert_eq!(caps.touch.is_some(), matches!(protocol, ThreeDs | Mock));

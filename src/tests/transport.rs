@@ -296,11 +296,7 @@ async fn poll_and_cancel_distinguish_empty_and_unknown_ids() {
                 assert_eq!(http["pointer"], "/request_id");
             }
             let mcp = tool(&r, operation, args).await;
-            assert_eq!(mcp["isError"], true);
-            assert_eq!(
-                serde_json::from_str::<Value>(mcp["content"][0]["text"].as_str().unwrap()).unwrap(),
-                http
-            );
+            assert_eq!(mcp_problem(&mcp), http);
         }
         request(&r, "POST", &path, r#"{"id":"legacy"}"#, 400).await;
     }
@@ -328,9 +324,8 @@ async fn common_layers_cover_rejections_and_log_once_per_request() {
     use std::fs;
     let c = Config::default();
     let mut settings = c.log.clone();
-    let root = std::env::temp_dir().join(format!("iota-access-{}-{}", std::process::id(), now()));
-    fs::create_dir(&root).unwrap();
-    settings.path = root.clone();
+    let root = tempfile::tempdir().unwrap();
+    settings.path = root.path().to_owned();
     settings.level = crate::log::Level::Off;
     settings.access = true;
     let (log, worker) = Log::start(settings);
@@ -382,9 +377,8 @@ async fn common_layers_cover_rejections_and_log_once_per_request() {
     input_worker.begin_shutdown().await.unwrap();
     drop((r, s));
     crate::log::finish(worker).await.unwrap();
-    let dir = fs::read_dir(&root).unwrap().next().unwrap().unwrap().path();
+    let dir = crate::tests::run_dir(&root);
     let lines = fs::read_to_string(dir.join("access.jsonl")).unwrap();
-    fs::remove_dir_all(&root).unwrap();
     assert_eq!(lines.lines().count(), expected.len());
     for (line, (path, status)) in lines.lines().zip(expected) {
         let record: Value = serde_json::from_str(line).unwrap();

@@ -2,7 +2,7 @@
 use super::*;
 use crate::{
     Config, api, server,
-    tests::{request, response, tool},
+    tests::{mcp_problem, request, response, tool},
 };
 use axum::{Router, body::BodyDataStream};
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -12,8 +12,7 @@ use std::fs;
 async fn disconnect_error(r: &Router, mcp: bool) -> Value {
     if mcp {
         let reply = tool(r, "disconnect_device", json!({"kind":"video"})).await;
-        assert_eq!(reply["isError"], true, "{reply}");
-        serde_json::from_str(reply["content"][0]["text"].as_str().unwrap()).unwrap()
+        mcp_problem(&reply)
     } else {
         request(r, "POST", "/api/v1/video/disconnect", "{}", 503).await
     }
@@ -33,9 +32,9 @@ fn check_rgb(png_bytes: &[u8], size: (u32, u32), expected: &[u8]) {
 
 #[tokio::test]
 async fn raw_png_mcp_and_recordings_preserve_pixels_and_capture_identity() {
-    let root = log_root();
+    let root = tempfile::tempdir().unwrap();
     let mut config = Config::default();
-    config.log.path = root.clone();
+    config.log.path = root.path().to_owned();
     config.log.images = true;
     config.log.observation = true;
     let (log, writer) = Log::start(config.log.clone());
@@ -93,7 +92,7 @@ async fn raw_png_mcp_and_recordings_preserve_pixels_and_capture_identity() {
     drop((router, app));
     crate::log::finish(writer).await.unwrap();
 
-    let dir = fs::read_dir(&root).unwrap().next().unwrap().unwrap().path();
+    let dir = crate::tests::run_dir(&root);
     let observations: Vec<Value> = fs::read_to_string(dir.join("events.jsonl"))
         .unwrap()
         .lines()
@@ -116,7 +115,6 @@ async fn raw_png_mcp_and_recordings_preserve_pixels_and_capture_identity() {
             assert_eq!(saved, png);
         }
     }
-    fs::remove_dir_all(root).unwrap();
 }
 
 #[tokio::test]
@@ -184,10 +182,7 @@ async fn observe_wait_alone_requires_a_frame_newer_than_the_request() {
         let http = request(&r, "POST", path, args.to_string(), 409).await;
         assert_eq!(http["code"], "frame_not_ready");
         let mcp = tool(&r, "observe", args).await;
-        assert_eq!(mcp["isError"], true);
-        let problem: Value =
-            serde_json::from_str(mcp["content"][0]["text"].as_str().unwrap()).unwrap();
-        assert_eq!(problem, http);
+        assert_eq!(mcp_problem(&mcp), http);
     }
 
     // 待機開始後に新しいフレームだけを供給する。実際の取得周期には依存しない。
@@ -214,14 +209,8 @@ async fn video_status(r: &Router) -> Value {
     http
 }
 
-fn log_root() -> std::path::PathBuf {
-    let root = std::env::temp_dir().join(format!("iota-release-{}-{}", std::process::id(), now()));
-    fs::create_dir(&root).unwrap();
-    root
-}
-
-fn read_logs(root: std::path::PathBuf) -> (Vec<Value>, Vec<Value>) {
-    let dir = fs::read_dir(&root).unwrap().next().unwrap().unwrap().path();
+fn read_logs(root: &tempfile::TempDir) -> (Vec<Value>, Vec<Value>) {
+    let dir = crate::tests::run_dir(root);
     assert!(dir.join(".finished").is_file());
     let rows = |file| {
         fs::read_to_string(dir.join(file))
@@ -236,15 +225,14 @@ fn read_logs(root: std::path::PathBuf) -> (Vec<Value>, Vec<Value>) {
     } else {
         vec![]
     };
-    fs::remove_dir_all(root).unwrap();
     (diagnostics, access)
 }
 
 #[tokio::test]
 async fn connection_is_logged_once_even_when_the_waiter_leaves_before_open() {
-    let root = log_root();
+    let root = tempfile::tempdir().unwrap();
     let (log, writer) = Log::start(crate::config::Settings {
-        path: root.clone(),
+        path: root.path().to_owned(),
         ..Default::default()
     });
     let media = Media::new(64, 48, 60, 5_000_000, 500_000, log);
@@ -264,7 +252,7 @@ async fn connection_is_logged_once_even_when_the_waiter_leaves_before_open() {
     worker.unwrap().finish(&media, Ok(()));
     drop((session, media));
     crate::log::finish(writer).await.unwrap();
-    let (rows, _) = read_logs(root);
+    let (rows, _) = read_logs(&root);
     let messages: Vec<_> = rows
         .iter()
         .map(|row| row["message"].as_str().unwrap())
@@ -410,12 +398,12 @@ async fn configured_second_device_can_open_after_first_failure() {
 #[tokio::test]
 async fn startup_records_a_shared_source_failure_once_and_keeps_preflight_failures() {
     for during_release in [false, true] {
-        let root = log_root();
+        let root = tempfile::tempdir().unwrap();
         let mut config = Config {
             audio: Some(PONKAN.into()),
             ..Config::default()
         };
-        config.log.path = root.clone();
+        config.log.path = root.path().to_owned();
         let (log, writer) = Log::start(config.log.clone());
         let (app, input_worker) = server(config, log);
         // 映像側に試験用の取得元を先に置く。音声はこれに合流し、実機を開かない。
@@ -440,7 +428,7 @@ async fn startup_records_a_shared_source_failure_once_and_keeps_preflight_failur
         app.media.shutdown_all().await.unwrap();
         drop(app);
         crate::log::finish(writer).await.unwrap();
-        let (lines, _) = read_logs(root);
+        let (lines, _) = read_logs(&root);
         let errors: Vec<_> = lines.iter().filter(|l| l["level"] == "error").collect();
         assert_eq!(errors.len(), 1, "{lines:?}");
         assert!(errors[0]["message"].as_str().unwrap().contains(&cause));
@@ -449,9 +437,9 @@ async fn startup_records_a_shared_source_failure_once_and_keeps_preflight_failur
 
 #[tokio::test]
 async fn shutdown_logs_only_successful_disconnects_and_identifies_the_failed_source() {
-    let root = log_root();
+    let root = tempfile::tempdir().unwrap();
     let (log, writer) = Log::start(crate::config::Settings {
-        path: root.clone(),
+        path: root.path().to_owned(),
         ..Default::default()
     });
     let media = Media::new(32, 24, 60, 5_000_000, 500_000, log);
@@ -464,7 +452,7 @@ async fn shutdown_logs_only_successful_disconnects_and_identifies_the_failed_sou
     assert!(shutdown.await.is_err());
     drop(media);
     writer.join().unwrap();
-    let (lines, _) = read_logs(root);
+    let (lines, _) = read_logs(&root);
     let disconnected: Vec<_> = lines
         .iter()
         .filter(|l| l["level"] == "info")
@@ -483,14 +471,14 @@ async fn shutdown_logs_only_successful_disconnects_and_identifies_the_failed_sou
 
 #[tokio::test]
 async fn worker_failure_matches_both_protocols_status_and_diagnostics() {
-    let root = log_root();
+    let root = tempfile::tempdir().unwrap();
     let mut config = Config {
         video: Some("mock".into()),
         mock_width: 32,
         mock_height: 24,
         ..Config::default()
     };
-    config.log.path = root.clone();
+    config.log.path = root.path().to_owned();
     config.log.access = true;
     let (log, writer) = Log::start(config.log.clone());
     let (app, input_worker) = server(config, log);
@@ -550,7 +538,7 @@ async fn worker_failure_matches_both_protocols_status_and_diagnostics() {
     app.media.shutdown_all().await.unwrap();
     drop((app, r));
     crate::log::finish(writer).await.unwrap();
-    let (diagnostics, access) = read_logs(root);
+    let (diagnostics, access) = read_logs(&root);
     assert_eq!(
         diagnostics
             .iter()
@@ -795,9 +783,7 @@ async fn shared_source_timeout_then_failure_preserves_input_and_ends_only_affect
         after["format"]["generation"]
     );
     let stale = tool(&r, "observe", json!({})).await;
-    assert_eq!(stale["isError"], true);
-    let problem: Value =
-        serde_json::from_str(stale["content"][0]["text"].as_str().unwrap()).unwrap();
+    let problem = mcp_problem(&stale);
     assert_eq!(problem["code"], "no_frame");
     let mut reopened = stream(&r, "video").await;
     let new_pixels = Bytes::from(vec![1; pixels.len()]);

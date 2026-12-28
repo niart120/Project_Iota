@@ -1,25 +1,12 @@
 use super::writer::prune;
 use super::*;
 use serde_json::Value;
-use std::{
-    fs::{self, File},
-    path::PathBuf,
-};
-
-fn sandbox(label: &str) -> PathBuf {
-    let path = std::env::temp_dir().join(format!(
-        "iota-test-{label}-{}-{}",
-        std::process::id(),
-        OffsetDateTime::now_utc().unix_timestamp_nanos()
-    ));
-    fs::create_dir(&path).unwrap();
-    path
-}
+use std::fs::{self, File};
 
 async fn diagnostics(level: Level, run: impl AsyncFnOnce(axum::Router)) -> Vec<Value> {
-    let root = sandbox("diagnostics");
+    let root = tempfile::tempdir().unwrap();
     let settings = Settings {
-        path: root.clone(),
+        path: root.path().to_owned(),
         level,
         ..Settings::default()
     };
@@ -35,7 +22,6 @@ async fn diagnostics(level: Level, run: impl AsyncFnOnce(axum::Router)) -> Vec<V
             entries.push(serde_json::from_str::<Value>(line).unwrap()["data"].take());
         }
     }
-    fs::remove_dir_all(root).unwrap();
     entries
 }
 
@@ -148,9 +134,9 @@ fn configured_threshold_filters_diagnostics_at_each_level() {
         ("level='error'", &["error"]),
         ("level='off'", &[]),
     ] {
-        let root = sandbox("threshold");
+        let root = tempfile::tempdir().unwrap();
         let mut settings: Settings = toml::from_str(config).unwrap();
-        settings.path = root.clone();
+        settings.path = root.path().to_owned();
         // 診断が無効でもアクセス記録は残る。
         settings.access = true;
         let (log, writer) = Log::start(settings);
@@ -160,7 +146,7 @@ fn configured_threshold_filters_diagnostics_at_each_level() {
         log.access(now(), "/mcp", 200);
         drop(log);
         writer.join().unwrap();
-        let dir = fs::read_dir(&root).unwrap().next().unwrap().unwrap().path();
+        let dir = crate::tests::run_dir(&root);
         assert!(dir.join("access.jsonl").is_file());
         let path = dir.join("diagnostics.jsonl");
         if expected.is_empty() {
@@ -173,7 +159,6 @@ fn configured_threshold_filters_diagnostics_at_each_level() {
                 .collect();
             assert_eq!(levels, expected, "{config}");
         }
-        fs::remove_dir_all(root).unwrap();
     }
 }
 
@@ -195,9 +180,9 @@ fn diagnostic_level_rejects_non_string_and_unknown_values_during_decoding() {
 
 #[test]
 fn filtered_diagnostics_do_not_format_the_message() {
-    let root = sandbox("filtered");
+    let root = tempfile::tempdir().unwrap();
     let (log, writer) = Log::start(Settings {
-        path: root.clone(),
+        path: root.path().to_owned(),
         level: Level::Error,
         ..Settings::default()
     });
@@ -207,18 +192,17 @@ fn filtered_diagnostics_do_not_format_the_message() {
     log.error(format_args!("device {}", 7));
     drop(log);
     writer.join().unwrap();
-    let run = fs::read_dir(&root).unwrap().next().unwrap().unwrap().path();
+    let run = crate::tests::run_dir(&root);
     let row: Value =
         serde_json::from_slice(&fs::read(run.join("diagnostics.jsonl")).unwrap()).unwrap();
     assert_eq!(row["data"]["message"], "device 7");
-    fs::remove_dir_all(root).unwrap();
 }
 
 #[test]
 fn no_output_creates_no_run() {
-    let root = sandbox("empty");
+    let root = tempfile::tempdir().unwrap();
     let (log, worker) = Log::start(Settings {
-        path: root.clone(),
+        path: root.path().to_owned(),
         level: Level::Off,
         ..Settings::default()
     });
@@ -227,14 +211,13 @@ fn no_output_creates_no_run() {
     drop(log);
     worker.join().unwrap();
     assert!(fs::read_dir(&root).unwrap().next().is_none());
-    fs::remove_dir_all(root).unwrap();
 }
 
 #[test]
 fn rotation_keeps_multiline_messages_intact_and_drains_the_queue() {
-    let root = sandbox("lines");
+    let root = tempfile::tempdir().unwrap();
     let (log, worker) = Log::start(Settings {
-        path: root.clone(),
+        path: root.path().to_owned(),
         diagnostics_bytes: 1,
         access: true,
         ..Settings::default()
@@ -247,7 +230,7 @@ fn rotation_keeps_multiline_messages_intact_and_drains_the_queue() {
     log.info("end");
     drop(log);
     worker.join().unwrap();
-    let dir = fs::read_dir(&root).unwrap().next().unwrap().unwrap().path();
+    let dir = crate::tests::run_dir(&root);
     for (name, text) in [("diagnostics.1.jsonl", long), ("diagnostics.jsonl", "end")] {
         let data = fs::read_to_string(dir.join(name)).unwrap();
         assert_eq!(data.lines().count(), 1);
@@ -262,7 +245,6 @@ fn rotation_keeps_multiline_messages_intact_and_drains_the_queue() {
         assert_eq!(row["data"]["value"]["requested_us"], i + 1);
     }
     assert!(dir.join(".finished").is_file());
-    fs::remove_dir_all(root).unwrap();
 }
 
 #[tokio::test]
@@ -295,9 +277,9 @@ async fn server_failures_reach_the_log_before_its_sender_is_dropped() {
         (false, Level::Error),
         (true, Level::Off),
     ] {
-        let root = sandbox("server");
+        let root = tempfile::tempdir().unwrap();
         let mut config = crate::Config::default();
-        config.log.path = root.clone();
+        config.log.path = root.path().to_owned();
         config.log.level = level;
         let (log, writer) = Log::start(config.log.clone());
         let (app, input) = crate::server(config, log);
@@ -325,10 +307,10 @@ async fn server_failures_reach_the_log_before_its_sender_is_dropped() {
         watchdog.finish();
         assert_eq!(code, std::process::ExitCode::FAILURE);
         if level == Level::Off {
-            fs::remove_dir(root).unwrap();
+            assert!(fs::read_dir(&root).unwrap().next().is_none());
             continue;
         }
-        let dir = fs::read_dir(&root).unwrap().next().unwrap().unwrap().path();
+        let dir = crate::tests::run_dir(&root);
         assert!(dir.join(".finished").exists());
         let data = fs::read_to_string(dir.join("diagnostics.jsonl")).unwrap();
         let errors: Vec<_> = data
@@ -336,7 +318,6 @@ async fn server_failures_reach_the_log_before_its_sender_is_dropped() {
             .map(|line| serde_json::from_str::<Value>(line).unwrap()["data"].take())
             .filter(|row| row["level"] == "error")
             .collect();
-        fs::remove_dir_all(root).unwrap();
         assert_eq!(errors.len(), 1, "{data}");
         assert!(
             errors[0]["message"]
@@ -355,9 +336,9 @@ async fn finish_reports_writer_panic() {
 
 #[tokio::test]
 async fn last_sender_can_still_record_before_the_run_is_finalized() {
-    let root = sandbox("last");
+    let root = tempfile::tempdir().unwrap();
     let (log, writer) = Log::start(Settings {
-        path: root.clone(),
+        path: root.path().to_owned(),
         access: true,
         ..Settings::default()
     });
@@ -369,23 +350,22 @@ async fn last_sender_can_still_record_before_the_run_is_finalized() {
     last.access(now(), "/mcp", 200);
     drop(last);
     finishing.await.unwrap();
-    let dir = fs::read_dir(&root).unwrap().next().unwrap().unwrap().path();
+    let dir = crate::tests::run_dir(&root);
     assert!(dir.join(".finished").exists());
     let record: Value =
         serde_json::from_slice(&fs::read(dir.join("access.jsonl")).unwrap()).unwrap();
     assert_eq!(record["data"]["value"]["path"], "/mcp");
-    fs::remove_dir_all(root).unwrap();
 }
 
 #[tokio::test]
 async fn recording_failure_is_visible_without_blocking_input() {
     use crate::tests::request;
-    let root = sandbox("collision");
+    let root = tempfile::tempdir().unwrap();
     let mut config = crate::Config {
         input: Some(crate::input::Target::Mock),
         ..crate::Config::default()
     };
-    config.log.path = root.join("file");
+    config.log.path = root.path().join("file");
     File::create_new(&config.log.path).unwrap();
     let (log, writer) = Log::start(config.log.clone());
     let (app, input) = crate::server(config, log);
@@ -414,18 +394,17 @@ async fn recording_failure_is_visible_without_blocking_input() {
     input.begin_shutdown().await.unwrap();
     drop((router, app));
     finish(writer).await.unwrap();
-    fs::remove_dir_all(root).unwrap();
 }
 
 #[tokio::test]
 async fn shutdown_records_neutral_after_cancelling_held_input() {
     use crate::tests::request;
-    let root = sandbox("shutdown");
+    let root = tempfile::tempdir().unwrap();
     let mut config = crate::Config {
         input: Some(crate::input::Target::Mock),
         ..crate::Config::default()
     };
-    config.log.path = root.clone();
+    config.log.path = root.path().to_owned();
     config.log.execution = true;
     let (log, writer) = Log::start(config.log.clone());
     let (app, input) = crate::server(config, log);
@@ -454,14 +433,13 @@ async fn shutdown_records_neutral_after_cancelling_held_input() {
     assert_eq!(result["sent"], 1);
     drop(app);
     finish(writer).await.unwrap();
-    let run = fs::read_dir(&root).unwrap().next().unwrap().unwrap().path();
+    let run = crate::tests::run_dir(&root);
     let events = fs::read_to_string(run.join("events.jsonl")).unwrap();
     let last: Value = serde_json::from_str(events.lines().last().unwrap()).unwrap();
     let release = &last["data"]["value"];
     assert_eq!(release["reason"], "shutdown");
     assert_eq!(release["state"]["buttons"], serde_json::json!([]));
     assert!(release["error"].is_null());
-    fs::remove_dir_all(root).unwrap();
 }
 
 #[test]
@@ -486,9 +464,9 @@ fn cleanup_failure_reaches_stderr_after_recording_stops() {
         );
         return;
     }
-    let root = sandbox("cleanup");
+    let root = tempfile::tempdir().unwrap();
     let (log, worker) = Log::start(Settings {
-        path: root.clone(),
+        path: root.path().to_owned(),
         ..Settings::default()
     });
     let marker = "probe\r\n\x1b[31mcontinued";
@@ -507,13 +485,12 @@ fn cleanup_failure_reaches_stderr_after_recording_stops() {
     let record: Value =
         serde_json::from_slice(&fs::read(dir.join("diagnostics.jsonl")).unwrap()).unwrap();
     assert_eq!(record["data"]["message"], marker);
-    fs::remove_dir_all(root).unwrap();
 }
 
 #[test]
 fn disabled_outputs_are_not_reported_when_parent_is_not_a_directory() {
-    let root = sandbox("parent");
-    let path = root.join("file");
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("file");
     File::create_new(&path).unwrap();
     let (log, worker) = Log::start(Settings {
         path,
@@ -528,14 +505,13 @@ fn disabled_outputs_are_not_reported_when_parent_is_not_a_directory() {
     let errors = errors.lock().unwrap();
     assert!(errors.contains_key("access"));
     assert_eq!(errors.len(), 1);
-    fs::remove_dir_all(root).unwrap();
 }
 
 #[tokio::test]
 async fn failed_observation_keeps_the_api_error_without_an_image() {
-    let root = sandbox("observation");
+    let root = tempfile::tempdir().unwrap();
     let (log, worker) = Log::start(Settings {
-        path: root.clone(),
+        path: root.path().to_owned(),
         level: Level::Off,
         observation: true,
         images: true,
@@ -547,7 +523,7 @@ async fn failed_observation_keeps_the_api_error_without_an_image() {
     input_worker.begin_shutdown().await.unwrap();
     drop((router, app));
     finish(worker).await.unwrap();
-    let run = fs::read_dir(&root).unwrap().next().unwrap().unwrap().path();
+    let run = crate::tests::run_dir(&root);
     let event: Value =
         serde_json::from_slice(&fs::read(run.join("events.jsonl")).unwrap()).unwrap();
     assert_eq!(event["data"]["kind"], "observation");
@@ -557,7 +533,6 @@ async fn failed_observation_keeps_the_api_error_without_an_image() {
     assert_eq!(v["error"], error["code"]);
     assert!(v.get("image").is_none() && v.get("at_us").is_none());
     assert!(!run.join("images").exists());
-    fs::remove_dir_all(root).unwrap();
 }
 
 fn picture(log: &Log, id: u64) {
@@ -583,9 +558,9 @@ fn picture(log: &Log, id: u64) {
 #[test]
 fn picture_and_observation_can_be_enabled_independently() {
     for images in [true, false] {
-        let root = sandbox("independent");
+        let root = tempfile::tempdir().unwrap();
         let (log, worker) = Log::start(Settings {
-            path: root.clone(),
+            path: root.path().to_owned(),
             images,
             observation: !images,
             ..Settings::default()
@@ -593,7 +568,7 @@ fn picture_and_observation_can_be_enabled_independently() {
         picture(&log, 7);
         drop(log);
         worker.join().unwrap();
-        let run = fs::read_dir(&root).unwrap().next().unwrap().unwrap().path();
+        let run = crate::tests::run_dir(&root);
         let image = run.join("images/7.png");
         let events = run.join("events.jsonl");
         if images {
@@ -607,15 +582,14 @@ fn picture_and_observation_can_be_enabled_independently() {
             assert_eq!(value["generation"], crate::ids::generation(1));
             assert!(value.get("image").is_none());
         }
-        fs::remove_dir_all(root).unwrap();
     }
 }
 
 #[test]
 fn image_collision_stops_only_images_without_retry() {
-    let root = sandbox("images");
+    let root = tempfile::tempdir().unwrap();
     let (log, worker) = Log::start(Settings {
-        path: root.clone(),
+        path: root.path().to_owned(),
         images: true,
         observation: true,
         events_bytes: 1,
@@ -631,7 +605,7 @@ fn image_collision_stops_only_images_without_retry() {
     let errors = errors.lock().unwrap();
     assert!(errors.contains_key("images"));
     assert_eq!(errors.len(), 1);
-    let run = fs::read_dir(&root).unwrap().next().unwrap().unwrap().path();
+    let run = crate::tests::run_dir(&root);
     assert!(run.join("images/1.png").is_file());
     assert!(!run.join("images/2.png").exists());
     for (name, id) in [
@@ -646,14 +620,13 @@ fn image_collision_stops_only_images_without_retry() {
         assert_eq!(event["data"]["kind"], "observation");
         assert_eq!(event["data"]["value"]["image"], format!("images/{id}.png"));
     }
-    fs::remove_dir_all(root).unwrap();
 }
 
 #[test]
 fn rotation_keeps_current_and_previous_file() {
-    let root = sandbox("rotate");
+    let root = tempfile::tempdir().unwrap();
     let (log, worker) = Log::start(Settings {
-        path: root.clone(),
+        path: root.path().to_owned(),
         access: true,
         files: 2,
         access_bytes: 1,
@@ -664,23 +637,22 @@ fn rotation_keeps_current_and_previous_file() {
     }
     drop(log);
     worker.join().unwrap();
-    let run = fs::read_dir(&root).unwrap().next().unwrap().unwrap().path();
+    let run = crate::tests::run_dir(&root);
     assert!(!run.join("access.1.jsonl").exists());
     for (name, id) in [("access.2.jsonl", 2), ("access.jsonl", 3)] {
         let line = fs::read(run.join(name)).unwrap();
         let event: Value = serde_json::from_slice(&line).unwrap();
         assert_eq!(event["data"]["value"]["requested_us"], id);
     }
-    fs::remove_dir_all(root).unwrap();
 }
 
 #[test]
 fn pruning_protects_active_runs_events_images_and_unrelated_files() {
-    let root = sandbox("prune");
-    let old = root.join("iota-9-12");
-    let fresh = root.join("iota-10-16");
-    let active = root.join("iota-1-10");
-    let unrelated = root.join("iota-example");
+    let root = tempfile::tempdir().unwrap();
+    let old = root.path().join("iota-9-12");
+    let fresh = root.path().join("iota-10-16");
+    let active = root.path().join("iota-1-10");
+    let unrelated = root.path().join("iota-example");
     let logs = ["diagnostics.jsonl", "access.12.jsonl"];
     let keep = [
         "events.12.jsonl",
@@ -697,7 +669,7 @@ fn pruning_protects_active_runs_events_images_and_unrelated_files() {
             File::create_new(dir.join(name)).unwrap();
         }
     }
-    prune(&root, 1).unwrap();
+    prune(root.path(), 1).unwrap();
     for name in logs {
         assert!(!old.join(name).exists());
         for dir in [&active, &fresh, &unrelated] {
@@ -707,5 +679,4 @@ fn pruning_protects_active_runs_events_images_and_unrelated_files() {
     for name in keep {
         assert!(old.join(name).is_file());
     }
-    fs::remove_dir_all(root).unwrap();
 }

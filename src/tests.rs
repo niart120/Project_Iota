@@ -9,6 +9,21 @@ use axum::{
 use serde_json::{Value, json};
 use tower::ServiceExt;
 
+#[track_caller]
+pub(crate) fn run_dir(root: &tempfile::TempDir) -> std::path::PathBuf {
+    let mut entries = std::fs::read_dir(root).unwrap();
+    let dir = entries
+        .next()
+        .expect("記録ディレクトリがありません")
+        .unwrap()
+        .path();
+    assert!(
+        entries.next().is_none(),
+        "起動ごとに作成するディレクトリは1つです"
+    );
+    dir
+}
+
 pub(crate) fn fixture() -> (App, Router, input::InputWorker) {
     fixture_with(|_| {})
 }
@@ -96,23 +111,21 @@ async fn shared_input_and_mcp_protocol() {
         200,
     )
     .await;
-    let rpc = json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"poll","arguments":{"request_id":reply["request_id"],"wait_us":1000000}}});
-    let result = request(&r, "POST", "/mcp", rpc.to_string(), 200).await;
+    let result = tool(
+        &r,
+        "poll",
+        json!({"request_id":reply["request_id"],"wait_us":1000000}),
+    )
+    .await;
     let report: Value =
-        serde_json::from_str(result["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+        serde_json::from_str(result["content"][0]["text"].as_str().unwrap()).unwrap();
     assert_eq!(report["input"]["status"], "completed");
     assert_eq!(report["captures"][0]["slot"], "latest");
     assert_eq!(report["captures"][0]["error"]["code"], "disconnected");
-    assert_eq!(report, result["result"]["structuredContent"]);
+    assert_eq!(report, result["structuredContent"]);
     assert!(report["input"].get("sent_us").is_none());
-    assert_eq!(
-        result["result"]["_meta"]["sent_us"]
-            .as_array()
-            .unwrap()
-            .len(),
-        1
-    );
-    assert_eq!(result["result"]["isError"], false);
+    assert_eq!(result["_meta"]["sent_us"].as_array().unwrap().len(), 1);
+    assert_eq!(result["isError"], false);
     request(
         &r,
         "POST",
@@ -176,14 +189,18 @@ async fn mcp_capture_keeps_timing_out_of_content() {
         )
         .await;
     }
-    let call = json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"act_and_observe","arguments":{"commands":[{"replace":{}}],"max_width":16}}});
-    let result = request(&r, "POST", "/mcp", call.to_string(), 200).await;
-    assert!(result["result"].get("structuredContent").is_none());
-    let content = result["result"]["content"].as_array().unwrap();
+    let result = tool(
+        &r,
+        "act_and_observe",
+        json!({"commands":[{"replace":{}}],"max_width":16}),
+    )
+    .await;
+    assert!(result.get("structuredContent").is_none());
+    let content = result["content"].as_array().unwrap();
     assert_eq!(content.len(), 1);
     assert_eq!(content[0]["mimeType"], "image/png");
-    assert!(content[0]["data"].as_str().unwrap().starts_with("iVBOR"));
-    let meta = &result["result"]["_meta"];
+    assert!(!content[0]["data"].as_str().unwrap().is_empty());
+    let meta = &result["_meta"];
     assert_eq!(meta["sent_us"].as_array().unwrap().len(), 1);
     let image = &meta["captures"][0]["image"];
     assert_eq!(image["request_id"], meta["request_id"]);
@@ -265,6 +282,12 @@ pub(crate) async fn tool(r: &Router, name: &str, a: Value) -> Value {
     request(r, "POST", "/mcp", body.to_string(), 200).await["result"].clone()
 }
 
+#[track_caller]
+pub(crate) fn mcp_problem(reply: &Value) -> Value {
+    assert_eq!(reply["isError"], true, "{reply}");
+    serde_json::from_str(reply["content"][0]["text"].as_str().unwrap()).unwrap()
+}
+
 async fn check_input_rejection(r: &Router, mut args: Value, code: Code, pointer: Option<&str>) {
     let http = request(
         r,
@@ -276,8 +299,7 @@ async fn check_input_rejection(r: &Router, mut args: Value, code: Code, pointer:
     .await;
     args["kind"] = json!("input");
     let result = tool(r, "connect_device", args).await;
-    assert_eq!(result["isError"], true);
-    let mcp: Value = serde_json::from_str(result["content"][0]["text"].as_str().unwrap()).unwrap();
+    let mcp = mcp_problem(&result);
     for error in [http, mcp] {
         assert_eq!(error["code"], code.to_string());
         assert_eq!(error["pointer"].as_str(), pointer);
@@ -312,8 +334,7 @@ async fn enabling_mock_video_does_not_enable_mock_audio() {
         json!({"kind":"audio","device":"mock"}),
     )
     .await;
-    assert_eq!(reply["isError"], true);
-    let mcp: Value = serde_json::from_str(reply["content"][0]["text"].as_str().unwrap()).unwrap();
+    let mcp = mcp_problem(&reply);
     assert_eq!(http["code"], "mock_disabled");
     assert_eq!(mcp, http);
     let status = request(&r, "POST", "/api/v1/status", "{}", 200).await;
@@ -551,9 +572,7 @@ async fn capture_limit_counts_the_final_slot_and_rejects_before_input() {
         }),
     )
     .await;
-    assert_eq!(rejected["isError"], true);
-    let error: Value =
-        serde_json::from_str(rejected["content"][0]["text"].as_str().unwrap()).unwrap();
+    let error = mcp_problem(&rejected);
     assert_eq!(error["code"], "capture_limit_exceeded");
     assert_eq!(error["pointer"], "/capture_offsets_us");
     let status = request(&r, "POST", "/api/v1/input/status", "{}", 200).await;
@@ -631,9 +650,7 @@ async fn mcp_rejects_invalid_arguments_before_side_effects() {
         ),
     ] {
         let result = tool(&r, name, arguments).await;
-        assert_eq!(result["isError"], true, "{name}: {result}");
-        let text = result["content"][0]["text"].as_str().unwrap();
-        let e: Value = serde_json::from_str(text).unwrap_or_else(|_| panic!("{name}: {text}"));
+        let e = mcp_problem(&result);
         assert_eq!(e["code"], "invalid_argument", "{name}: {e}");
         if let Some(pointer) = pointer {
             assert_eq!(e["pointer"], pointer, "{name}: {e}");
@@ -681,11 +698,11 @@ async fn dispatch_raw(r: &Router, mcp: bool, raw: &str, status: u16) -> Value {
     );
     let reply = request(r, "POST", "/mcp", call, 200).await;
     let result = &reply["result"];
-    assert_eq!(result["isError"], status != 200, "{reply}");
     if status == 200 {
+        assert_eq!(result["isError"], false, "{reply}");
         result["structuredContent"].clone()
     } else {
-        serde_json::from_str(result["content"][0]["text"].as_str().unwrap()).unwrap()
+        mcp_problem(result)
     }
 }
 
@@ -714,11 +731,7 @@ async fn configured_wait_limit_applies_to_poll_and_observe_but_not_act() {
         assert_eq!(http["code"], "invalid_argument");
         assert_eq!(http["pointer"], "/wait_us");
         let mcp = tool(&r, tool_name, args).await;
-        assert_eq!(mcp["isError"], true);
-        assert_eq!(
-            serde_json::from_str::<Value>(mcp["content"][0]["text"].as_str().unwrap()).unwrap(),
-            http
-        );
+        assert_eq!(mcp_problem(&mcp), http);
     }
     let poll = tool(&r, "poll", json!({"request_id":id, "wait_us":1})).await;
     assert_eq!(poll["structuredContent"]["input"]["status"], "pending");

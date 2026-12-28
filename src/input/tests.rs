@@ -25,9 +25,9 @@ fn dispatch(s: &mut Scheduler, v: Value) -> u64 {
 #[test]
 fn records_only_accepted_arguments_and_the_state_at_each_send_attempt() {
     use std::fs;
-    let root = std::env::temp_dir().join(format!("iota-input-{}-{}", std::process::id(), now()));
+    let root = tempfile::tempdir().unwrap();
     let (log, writer) = Log::start(Settings {
-        path: root.clone(),
+        path: root.path().to_owned(),
         level: crate::log::Level::Error,
         request: true,
         execution: true,
@@ -57,7 +57,7 @@ fn records_only_accepted_arguments_and_the_state_at_each_send_attempt() {
     let report = s.result(receipt.request_id).unwrap().borrow().clone();
     drop(s);
     writer.join().unwrap();
-    let dir = fs::read_dir(&root).unwrap().next().unwrap().unwrap().path();
+    let dir = crate::tests::run_dir(&root);
     // 送信と復帰がともに失敗しても、診断には切断の原因が一度だけ残る。
     let diagnostic: Value =
         serde_json::from_slice(&fs::read(dir.join("diagnostics.jsonl")).unwrap()).unwrap();
@@ -73,7 +73,6 @@ fn records_only_accepted_arguments_and_the_state_at_each_send_attempt() {
         .lines()
         .map(|line| serde_json::from_str::<Value>(line).unwrap()["data"].take())
         .collect();
-    fs::remove_dir_all(root).unwrap();
     let [connect, accepted, down, up, failed, recovery] = events.as_slice() else {
         panic!("{events:?}");
     };

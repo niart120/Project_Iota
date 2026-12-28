@@ -650,6 +650,7 @@ async fn cancelled_waiter_does_not_reset_the_deadline() {
     assert!(futures_util::poll!(&mut call).is_pending());
     drop(call);
     tokio::time::advance(Duration::from_millis(5)).await;
+    assert!(media.status(Kind::Video).error.is_none());
     let mut slow = Box::pin(media.disconnect(Kind::Video));
     assert!(futures_util::poll!(&mut slow).is_pending());
     // 初回の期限 (10 ms) は過ぎ、再試行からの期限 (15 ms) には達していない。
