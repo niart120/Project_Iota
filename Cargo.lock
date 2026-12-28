@@ -2140,9 +2140,11 @@ version = "0.0.0"
 dependencies = [
  "base64",
  "cargo_metadata",
+ "futures-util",
  "png",
  "reqwest",
  "rmcp",
+ "serde",
  "serde_json",
  "sha2",
  "tempfile",

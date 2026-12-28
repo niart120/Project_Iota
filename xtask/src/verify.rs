@@ -1,4 +1,4 @@
-use std::{fs, io::Cursor, net::TcpListener, path::Path, time::Duration};
+use std::{fs, io::Cursor, net::TcpListener, path::Path, process::Stdio, time::Duration};
 
 use base64::{Engine, engine::general_purpose::STANDARD};
 use reqwest::Client;
@@ -18,8 +18,14 @@ use zip::ZipArchive;
 
 use crate::{Result, package, read_nonempty, server};
 
-#[tokio::main(flavor = "current_thread")]
-pub async fn run(path: &Path) -> Result<()> {
+pub struct Candidate {
+    pub dir: tempfile::TempDir,
+    pub version: String,
+    pub zip_hash: String,
+    pub exe_hash: String,
+}
+
+pub async fn open(path: &Path) -> Result<Candidate> {
     let metadata = cargo_metadata::MetadataCommand::new()
         .no_deps()
         .other_options(vec!["--locked".into()])
@@ -31,12 +37,9 @@ pub async fn run(path: &Path) -> Result<()> {
         .ok_or("リポジトリ直下で実行してください")?
         .version
         .to_string();
-    unpack(path, root, &version)?;
+    let zip_hash = unpack(path, root, &version)?;
     let exe = root.join("iota.exe");
-    println!(
-        "iota.exe  SHA-256 {}",
-        package::sha256(&read_nonempty(&exe)?)
-    );
+    let exe_hash = package::sha256(&read_nonempty(&exe)?);
     let output = timeout(
         Duration::from_secs(5),
         Command::new(exe)
@@ -52,7 +55,27 @@ pub async fn run(path: &Path) -> Result<()> {
         return Err("配布 EXE のバージョンが一致しません".into());
     }
 
-    let sample = "iota.example.toml";
+    Ok(Candidate {
+        dir,
+        version,
+        zip_hash,
+        exe_hash,
+    })
+}
+
+#[tokio::main(flavor = "current_thread")]
+pub async fn run(path: &Path) -> Result<()> {
+    let Candidate {
+        dir,
+        version,
+        zip_hash,
+        exe_hash,
+    } = open(path).await?;
+    println!("iota-v{version}-windows-x64.zip  SHA-256 {zip_hash}");
+    println!("iota.exe  SHA-256 {exe_hash}");
+    let root = dir.path();
+    let limit = Duration::from_secs(20);
+    let sample = Path::new("iota.example.toml");
     let config: toml::Table = fs::read_to_string(root.join(sample))?.parse()?;
     if ["input", "video", "audio"]
         .iter()
@@ -70,17 +93,27 @@ pub async fn run(path: &Path) -> Result<()> {
         .timeout(Duration::from_secs(5))
         .build()?;
     for (file, port) in [(None, 8000), (Some(sample), sample_port)] {
-        server::run(root, file, port, async |base| {
-            let status = ready(&http, base).await?;
-            for kind in ["input", "video", "audio"] {
-                if status[kind]["status"] != "disconnected" {
-                    return Err(format!("{kind} が未接続ではありません").into());
+        server::run(
+            root,
+            file,
+            port,
+            limit,
+            Stdio::inherit(),
+            async |base, _| {
+                let status = ready(&http, base).await?;
+                for kind in ["input", "video", "audio"] {
+                    if status[kind]["status"] != "disconnected" {
+                        return Err(format!("{kind} が未接続ではありません").into());
+                    }
                 }
-            }
-            Ok(())
-        })
+                Ok(())
+            },
+        )
         .await?;
-        println!("{}: 未接続・正常終了", file.unwrap_or("設定なし"));
+        println!(
+            "{}: 未接続・正常終了",
+            file.unwrap_or(Path::new("設定なし")).display()
+        );
     }
 
     let port = TcpListener::bind(("127.0.0.1", 0))?.local_addr()?.port();
@@ -90,16 +123,21 @@ pub async fn run(path: &Path) -> Result<()> {
             "port={port}\ninput='mock'\nvideo='mock'\naudio='mock'\nmock_width=320\nmock_height=180\n"
         ),
     )?;
-    server::run(root, Some("mock.toml"), port, async |base| {
-        mock(&http, base).await
-    })
+    server::run(
+        root,
+        Some(Path::new("mock.toml")),
+        port,
+        limit,
+        Stdio::inherit(),
+        async |base, _| mock(&http, base).await,
+    )
     .await?;
     dir.close()?;
     println!("模擬機器: 時計・静止画・映像・音声・押下予約・全解除・正常終了");
     Ok(())
 }
 
-fn unpack(path: &Path, dir: &Path, version: &str) -> Result<()> {
+fn unpack(path: &Path, dir: &Path, version: &str) -> Result<String> {
     let name = format!("iota-v{version}-windows-x64.zip");
     if path.file_name().and_then(|n| n.to_str()) != Some(&name) {
         return Err(format!("対象の ZIP は {name} です").into());
@@ -124,8 +162,7 @@ fn unpack(path: &Path, dir: &Path, version: &str) -> Result<()> {
     zip.extract(dir)?;
     read_nonempty(&dir.join("third-party/THIRD-PARTY.txt"))?;
     read_nonempty(&dir.join("LICENSE"))?;
-    println!("{name}  SHA-256 {hash}");
-    Ok(())
+    Ok(hash)
 }
 
 async fn post(http: &Client, base: &str, path: &str) -> reqwest::Result<Value> {
@@ -138,7 +175,7 @@ async fn post(http: &Client, base: &str, path: &str) -> reqwest::Result<Value> {
         .await
 }
 
-async fn ready(http: &Client, base: &str) -> Result<Value> {
+pub async fn ready(http: &Client, base: &str) -> Result<Value> {
     loop {
         match post(http, base, "status").await {
             Err(e) if e.is_connect() => sleep(Duration::from_millis(30)).await,
@@ -174,7 +211,7 @@ async fn receive(
     Ok(())
 }
 
-fn successful(result: CallToolResult) -> Result<CallToolResult> {
+pub fn successful(result: CallToolResult) -> Result<CallToolResult> {
     if result.is_error == Some(true) {
         return Err(format!("MCP ツール実行失敗: {:?}", result.content).into());
     }

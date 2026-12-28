@@ -1,4 +1,4 @@
-use std::{net::TcpListener, path::Path, time::Duration};
+use std::{net::TcpListener, path::Path, process::Stdio, time::Duration};
 
 use tokio::{
     process::{Child, Command},
@@ -14,16 +14,19 @@ use crate::Result;
 // 同じコンソールに残したまま、Ctrl+Break は今回起動したグループにだけ送る。
 pub async fn run(
     dir: &Path,
-    config: Option<&str>,
+    config: Option<&Path>,
     port: u16,
-    check: impl AsyncFnOnce(&str) -> Result<()>,
+    limit: Duration,
+    stderr: Stdio,
+    check: impl AsyncFnOnce(&str, u32) -> Result<()>,
 ) -> Result<()> {
     let mut cmd = Command::new(dir.join("iota.exe"));
     cmd.current_dir(dir)
+        .stderr(stderr)
         .creation_flags(CREATE_NEW_PROCESS_GROUP)
         .kill_on_drop(true);
     if let Some(file) = config {
-        cmd.args(["--config", file]);
+        cmd.arg("--config").arg(file);
     }
     // 使用中の既定ポートに対して検査を始めない。
     drop(
@@ -31,17 +34,18 @@ pub async fn run(
             .map_err(|e| format!("ポート {port} を使用できません: {e}"))?,
     );
     let mut child = cmd.spawn()?;
+    let pid = child.id().ok_or("IOTA の PID がありません")?;
     let base = format!("http://127.0.0.1:{port}");
     let result = tokio::select! {
         status = child.wait() => return Err(format!("検査中に IOTA が終了しました: {}", status?).into()),
-        result = timeout(Duration::from_secs(20), check(&base)) => result,
+        result = timeout(limit, check(&base, pid)) => result,
     };
     let shutdown = stop(&mut child).await;
     if shutdown.is_err() && child.try_wait()?.is_none() {
         // kill_on_drop は保険。失敗時にも一時ディレクトリを破棄する前に回収する。
         child.kill().await?;
     }
-    result.map_err(|_| "IOTA の起動・操作がタイムアウトしました")??;
+    result.map_err(|_| "IOTA の検査がタイムアウトしました")??;
     shutdown
 }
 
