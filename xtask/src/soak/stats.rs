@@ -1,0 +1,234 @@
+use super::{
+    Result, Sample, Trial,
+    stream::{NAMES, Window},
+};
+use serde_json::{Value, json};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs::{self, File},
+    io::{BufReader, Read, Write},
+    path::Path,
+};
+
+#[derive(serde::Serialize)]
+struct Distribution {
+    n: usize,
+    early: usize,
+    median: i64,
+    p95: i64,
+    p99: i64,
+    max: i64,
+}
+
+// 順位は n × p の切り上げ。偶数件の中央値も補間しない。
+fn distribution(mut samples: Vec<i64>) -> Option<Distribution> {
+    samples.sort_unstable();
+    let max = *samples.last()?;
+    let n = samples.len();
+    let rank = |p: usize| samples[(n * p).div_ceil(100) - 1];
+    Some(Distribution {
+        n,
+        early: samples.partition_point(|v| *v < 0),
+        median: rank(50),
+        p95: rank(95),
+        p99: rank(99),
+        max,
+    })
+}
+
+fn input_stats(rows: &[Sample]) -> Option<Distribution> {
+    distribution(rows.iter().flat_map(|r| r.delays).collect())
+}
+
+#[derive(Default)]
+struct Stream {
+    windows: u32,
+    elapsed_us: i64,
+    n: usize,
+    missed: u64,
+    max_gap_us: i64,
+}
+
+#[derive(Default)]
+pub struct Records {
+    streams: BTreeMap<&'static str, Stream>,
+    review: BTreeSet<String>,
+}
+
+impl Records {
+    pub fn record(&mut self, dir: &Path, progress: &mut File, row: Window) -> Result<()> {
+        let name = row.name;
+        let total = self.streams.entry(name).or_default();
+        let hz = if name.starts_with("video") {
+            60.0
+        } else {
+            100.0
+        };
+        let expected = (row.elapsed_us - total.elapsed_us) as f64 * hz / 1e6;
+        let n = row.samples.len();
+        let bytes: Vec<_> = row.samples.iter().flat_map(|v| v.to_le_bytes()).collect();
+        File::options()
+            .create(true)
+            .append(true)
+            .open(dir.join(format!("{name}.i64")))?
+            .write_all(&bytes)?;
+        let latency = distribution(row.samples).ok_or("空の区間です")?;
+        let covered = (0..1_000_000).contains(&(row.elapsed_us - i64::from(row.end_s) * 1_000_000))
+            && expected > 0.0
+            && (n as f64 + row.missed as f64 - expected).abs() <= (expected * 0.01).max(3.0);
+        let record = json!({
+            "name":name, "end_s":row.end_s, "elapsed_us":row.elapsed_us, "covered":covered,
+            "first_seq":row.first, "last_seq":row.last, "missed":row.missed,
+            "max_gap_us":row.max_gap_us, "latency_us":latency
+        });
+        writeln!(progress, "{record}")?;
+        println!("{record}");
+        total.windows += 1;
+        total.elapsed_us = row.elapsed_us;
+        total.n += n;
+        total.missed += row.missed;
+        total.max_gap_us = total.max_gap_us.max(row.max_gap_us);
+        if row.missed > 0 {
+            self.review.insert(format!("{name}: 連番欠落"));
+        }
+        if row.max_gap_us > 1_000_000 {
+            self.review.insert(format!("{name}: 受信間隔が1秒超"));
+        }
+        if latency.median > 10_000 || latency.p95 > 20_000 {
+            self.review
+                .insert(format!("{name}: {}秒までの区間で遅延超過", row.end_s));
+        }
+        if !covered {
+            return Err(format!(
+                "{name}: {}秒までの区間の長さまたは連番の進みが不正です",
+                row.end_s
+            )
+            .into());
+        }
+        Ok(())
+    }
+}
+
+impl Trial<'_> {
+    pub fn summarize(&mut self) -> Result<Value> {
+        let mut missing = Vec::new();
+        let mut failed = Vec::new();
+        let review = &mut self.records.review;
+        let mut streams = BTreeMap::new();
+        let seconds = i64::from(self.seconds) * 1_000_000;
+        let elapsed = self.run["end_us"]
+            .as_i64()
+            .zip(self.run["start_us"].as_i64())
+            .map(|(end, start)| end - start);
+        if let Some(error) = self.run["error"].as_str() {
+            missing.push(error.to_owned());
+        }
+        if elapsed.is_none_or(|t| t < seconds) || self.inputs.len() != self.seconds as usize {
+            missing.push("計測期間または予約・観測数の不足".into());
+        }
+        for name in NAMES {
+            let Some(total) = self.records.streams.get(name) else {
+                missing.push(format!("{name}: 区間記録なし"));
+                continue;
+            };
+            if total.windows != self.seconds.div_ceil(60)
+                || total.elapsed_us < seconds
+                || elapsed.is_some_and(|t| t < total.elapsed_us)
+            {
+                missing.push(format!("{name}: 計測期間の不足または不一致"));
+            }
+            let file = File::open(self.dir.join(format!("{name}.i64")))?;
+            if file.metadata()?.len() != total.n as u64 * 8 {
+                return Err(format!("{name}: 生標本の長さが不正です").into());
+            }
+            let mut reader = BufReader::new(file);
+            let mut samples = Vec::with_capacity(total.n);
+            for _ in 0..total.n {
+                let mut b = [0; 8];
+                reader.read_exact(&mut b)?;
+                samples.push(i64::from_le_bytes(b));
+            }
+            let stats = distribution(samples).ok_or("配信標本がありません")?;
+            if stats.median > 10_000 || stats.p95 > 20_000 {
+                review.insert(format!("{name}: 全期間で遅延超過"));
+            }
+            streams.insert(
+                name,
+                json!({"latency_us":stats,"windows":total.windows,
+                "missed":total.missed,"max_gap_us":total.max_gap_us}),
+            );
+        }
+        let input = input_stats(&self.inputs);
+        if input.as_ref().is_some_and(|d| d.early > 0) {
+            failed.push("早期送信");
+        }
+        let late = |d: &Distribution| d.median > 2000 || d.p95 > 5000 || d.p99 > 10000;
+        if input.as_ref().is_some_and(late) {
+            review.insert("入力: 全期間で遅延超過".into());
+        }
+        for (i, rows) in self.inputs.chunks(60).enumerate() {
+            if input_stats(rows).as_ref().is_some_and(late) {
+                review.insert(format!("入力: {}秒からの区間で遅延超過", i * 60));
+            }
+        }
+        if self
+            .inputs
+            .iter()
+            .any(|r| r.usage.rss.max(r.usage.private_bytes) > 1_000_000_000)
+        {
+            review.insert("メモリ使用量が1 GB超".into());
+        }
+        let cpu_cores = self.inputs.last().and_then(|r| {
+            let base = &self.run["baseline"];
+            let dt = r.usage.at_us - base["at_us"].as_i64()?;
+            let cpu = r.usage.cpu_us.checked_sub(base["cpu_us"].as_u64()?)?;
+            (dt > 0).then(|| cpu as f64 / dt as f64)
+        });
+        if self.run["completed"] == true {
+            let suffix = format!("-{}", self.run["pid"]);
+            if !fs::read_dir(self.dir.join("logs")).is_ok_and(|mut logs| {
+                logs.any(|e| {
+                    e.is_ok_and(|f| {
+                        f.file_name().to_string_lossy().ends_with(&suffix)
+                            && f.path().join(".finished").is_file()
+                    })
+                })
+            }) {
+                missing.push("終了印なし".into());
+            }
+            let stderr = fs::read_to_string(self.dir.join("stderr.txt"))?;
+            if self.run["recording_errors"] != json!({})
+                || stderr.lines().any(|line| {
+                    [
+                        "[error]",
+                        "cleanup:",
+                        "diagnostics:",
+                        "access:",
+                        "events:",
+                        "images:",
+                    ]
+                    .iter()
+                    .any(|p| line.starts_with(p))
+                })
+            {
+                failed.push("記録障害またはサーバーエラー");
+            }
+        }
+        let verdict = if !missing.is_empty() {
+            "incomplete"
+        } else if !failed.is_empty() {
+            "failed"
+        } else if !review.is_empty() {
+            "review_required"
+        } else {
+            "passed"
+        };
+        Ok(json!({
+            "verdict":verdict,"missing":missing,"failed":failed,"review":review,
+            "elapsed_us":elapsed,"streams":streams,"input_us":input,"observations":self.inputs.len(),
+            "min_margin_us":self.inputs.iter().map(|r|r.margin_us).min(),
+            "observe_us":distribution(self.inputs.iter().map(|r|r.observe_us).collect()),
+            "cpu_cores":cpu_cores
+        }))
+    }
+}

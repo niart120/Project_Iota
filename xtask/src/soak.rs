@@ -1,3 +1,4 @@
+mod stats;
 mod stream;
 mod windows;
 
@@ -32,6 +33,7 @@ struct Trial<'a> {
     seconds: u32,
     run: Value,
     inputs: Vec<Sample>,
+    records: stats::Records,
 }
 
 #[tokio::main]
@@ -42,8 +44,8 @@ pub async fn run(zip: &Path, dir: &Path, seconds: u32) -> Result<()> {
     if let Some(parent) = dir.parent() {
         fs::create_dir_all(parent)?;
     }
-    fs::create_dir(dir)?;
     let candidate = verify::open(zip).await?;
+    fs::create_dir(dir)?;
     let port = TcpListener::bind(("127.0.0.1", 0))?.local_addr()?.port();
     let config = dir.join("config.toml");
     fs::write(
@@ -56,10 +58,11 @@ pub async fn run(zip: &Path, dir: &Path, seconds: u32) -> Result<()> {
         dir,
         seconds,
         inputs: Vec::new(),
+        records: stats::Records::default(),
         run: json!({
             "seconds":seconds, "completed":false,"version":candidate.version,
             "zip_sha256":candidate.zip_hash, "exe_sha256":candidate.exe_hash,
-            "os": windows::version(), "cpu": env::var("PROCESSOR_IDENTIFIER").ok(),
+            "windows_nt": windows::version(), "cpu": env::var("PROCESSOR_IDENTIFIER").ok(),
             "cores":std::thread::available_parallelism()?.get(),
             "unix_ms":SystemTime::now().duration_since(SystemTime::UNIX_EPOCH)?.as_millis()
         }),
@@ -84,10 +87,22 @@ pub async fn run(zip: &Path, dir: &Path, seconds: u32) -> Result<()> {
     trial.run["completed"] = json!(outcome.is_ok());
     if let Err(e) = &outcome {
         trial.run["error"] = json!(e.to_string());
+    } else {
+        trial.run["exit_code"] = json!(0);
     }
     trial.save()?;
     candidate.dir.close()?;
-    outcome
+    let summary = trial.summarize()?;
+    fs::write(
+        dir.join("summary.json"),
+        serde_json::to_vec_pretty(&summary)?,
+    )?;
+    println!("{summary:#}");
+    outcome?;
+    if summary["verdict"] != "passed" {
+        return Err(format!("測定結果: {}", summary["verdict"]).into());
+    }
+    Ok(())
 }
 
 fn client() -> reqwest::ClientBuilder {
@@ -166,28 +181,21 @@ impl Trial<'_> {
                 }
                 let sample = timeout(WAIT, control.sample(s, scheduled)).await??;
                 writeln!(input, "{}", serde_json::to_string(&sample)?)?;
-                if !(1..=200_000).contains(&sample.margin_us)
-                    || !requests.insert(sample.request_id.clone())
-                    || sample.image_us <= last_image
-                    || sample.observation_id <= last_id
-                {
-                    return Err(format!("第 {} 秒の予約または観測が不成立", s + 1).into());
-                }
+                let valid = (1..=200_000).contains(&sample.margin_us)
+                    && requests.insert(sample.request_id.clone())
+                    && sample.image_us > last_image
+                    && sample.observation_id > last_id;
                 last_image = sample.image_us;
                 last_id = sample.observation_id;
                 self.inputs.push(sample);
+                if !valid {
+                    return Err(format!("第 {} 秒の予約または観測が不成立", s + 1).into());
+                }
             }
             Result::Ok(())
         };
-        tokio::try_join!(inputs,streams.collect(|row| {
-            let bytes: Vec<_>=row.samples.iter().flat_map(|v|v.to_le_bytes()).collect();
-            File::options().create(true).append(true).open(dir.join(format!("{}.i64",row.name)))?.write_all(&bytes)?;
-            let record=json!({"name":row.name,"end_s":row.end_s,"elapsed_us":row.elapsed_us,"n":row.samples.len(),
-                "first_seq":row.first,"last_seq":row.last,"missed":row.missed,"max_gap_us":row.max_gap_us});
-            writeln!(progress,"{record}")?;
-            println!("{record}");
-            Ok(())
-        }))?;
+        let receive = streams.collect(|row| self.records.record(dir, &mut progress, row));
+        tokio::try_join!(inputs, receive)?;
         self.run["end_us"] = json!(now());
         mcp.close().await?;
         let status = verify::post(&http, base, "status").await?;

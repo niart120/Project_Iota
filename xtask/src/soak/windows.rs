@@ -43,7 +43,7 @@ pub fn version() -> String {
         return "Windows (build unknown)".into();
     }
     format!(
-        "Windows {}.{}.{}",
+        "{}.{}.{}",
         v.dwMajorVersion, v.dwMinorVersion, v.dwBuildNumber
     )
 }
