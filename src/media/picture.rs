@@ -57,7 +57,8 @@ pub(super) fn fit(
 }
 
 pub(super) fn swap_rb(data: &mut [u8]) {
-    for pixel in data.chunks_exact_mut(3) {
+    let (pixels, _) = data.as_chunks_mut::<3>();
+    for pixel in pixels {
         pixel.swap(0, 2)
     }
 }
