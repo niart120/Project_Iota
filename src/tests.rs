@@ -10,17 +10,17 @@ use serde_json::{Value, json};
 use tower::ServiceExt;
 
 pub(crate) fn fixture() -> (App, Router, input::InputWorker) {
-    fixture_with_capacity(Config::default().max_pending)
+    fixture_with(|_| {})
 }
-fn fixture_with_capacity(max_pending: usize) -> (App, Router, input::InputWorker) {
+fn fixture_with(configure: impl FnOnce(&mut Config)) -> (App, Router, input::InputWorker) {
     let mut c = Config {
         input: Some(crate::input::Target::Mock),
         video: Some("mock".into()),
-        max_pending,
         mock_width: 32,
         mock_height: 24,
         ..Config::default()
     };
+    configure(&mut c);
     c.log.level = crate::log::Level::Off;
     let (log, _) = Log::start(c.log.clone());
     let (s, input_worker) = server(c, log);
@@ -526,16 +526,46 @@ async fn all_mcp_versions_match_published_tools() {
 }
 
 #[tokio::test]
-async fn mcp_rejects_invalid_arguments_before_side_effects() {
-    let (s, r, input_worker) = fixture();
-    request(
+async fn capture_limit_counts_the_final_slot_and_rejects_before_input() {
+    let (s, r, worker) = fixture_with(|c| c.max_captures = 2);
+    s.input.connect(input::Target::Mock).await.unwrap();
+    // 映像が未接続でも撮影枠は消費する。
+    let accepted = tool(
         &r,
-        "POST",
-        "/api/v1/input/connect",
-        r#"{"device":"mock"}"#,
-        200,
+        "act_and_observe",
+        json!({
+            "start_us":0, "commands":[{"offset_us":2,"patch":{"press":["A"]}}],
+            "capture_offsets_us":[0]
+        }),
     )
     .await;
+    let result = &accepted["structuredContent"];
+    assert_eq!(result["input"]["status"], "completed", "{accepted}");
+    assert_eq!(result["captures"].as_array().unwrap().len(), 2);
+    let rejected = tool(
+        &r,
+        "act_and_observe",
+        json!({
+            "start_us":0, "commands":[{"offset_us":2,"replace":{}}],
+            "capture_offsets_us":[0,1]
+        }),
+    )
+    .await;
+    assert_eq!(rejected["isError"], true);
+    let error: Value =
+        serde_json::from_str(rejected["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(error["code"], "capture_limit_exceeded");
+    assert_eq!(error["pointer"], "/capture_offsets_us");
+    let status = request(&r, "POST", "/api/v1/input/status", "{}", 200).await;
+    assert_eq!(status["state"]["buttons"], json!(["A"]));
+    assert_eq!(status["pending_commands"], 0);
+    worker.begin_shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn mcp_rejects_invalid_arguments_before_side_effects() {
+    let (s, r, input_worker) = fixture();
+    s.input.connect(input::Target::Mock).await.unwrap();
     request(
         &r,
         "POST",
@@ -544,17 +574,6 @@ async fn mcp_rejects_invalid_arguments_before_side_effects() {
         200,
     )
     .await;
-    let too_many: Vec<_> = (0..s.c.max_captures).collect();
-    let reply = tool(
-        &r,
-        "act_and_observe",
-        json!({"commands":[{"offset_us":s.c.max_captures,"replace":{}}],"capture_offsets_us":too_many}),
-    )
-    .await;
-    assert_eq!(reply["isError"], true);
-    let error: Value = serde_json::from_str(reply["content"][0]["text"].as_str().unwrap()).unwrap();
-    assert_eq!(error["code"], "capture_limit_exceeded");
-    assert_eq!(error["pointer"], "/capture_offsets_us");
     for (name, arguments, pointer) in [
         (
             "dispatch",
@@ -671,8 +690,64 @@ async fn dispatch_raw(r: &Router, mcp: bool, raw: &str, status: u16) -> Value {
 }
 
 #[tokio::test]
+async fn configured_wait_limit_applies_to_poll_and_observe_but_not_act() {
+    let (s, r, worker) = fixture_with(|c| c.wait_us = 1);
+    connect(&s).await;
+    let receipt = dispatch_raw(
+        &r,
+        false,
+        &json!({"start_us":i64::MAX,"commands":[{"replace":{}}]}).to_string(),
+        200,
+    )
+    .await;
+    let id = &receipt["request_id"];
+    for (tool_name, path, mut args) in [
+        ("poll", "/api/v1/input/poll", json!({"request_id":id})),
+        (
+            "observe",
+            "/api/v1/video/observe",
+            json!({"after_us":i64::MAX}),
+        ),
+    ] {
+        args["wait_us"] = json!(2);
+        let http = request(&r, "POST", path, args.to_string(), 400).await;
+        assert_eq!(http["code"], "invalid_argument");
+        assert_eq!(http["pointer"], "/wait_us");
+        let mcp = tool(&r, tool_name, args).await;
+        assert_eq!(mcp["isError"], true);
+        assert_eq!(
+            serde_json::from_str::<Value>(mcp["content"][0]["text"].as_str().unwrap()).unwrap(),
+            http
+        );
+    }
+    let poll = tool(&r, "poll", json!({"request_id":id, "wait_us":1})).await;
+    assert_eq!(poll["structuredContent"]["input"]["status"], "pending");
+    let observation = request(
+        &r,
+        "POST",
+        "/api/v1/video/observe",
+        json!({"after_us":i64::MAX, "wait_us":1}).to_string(),
+        409,
+    )
+    .await;
+    assert_eq!(observation["code"], "frame_not_ready");
+    let report = request(
+        &r,
+        "POST",
+        "/api/v1/input/act",
+        r#"{"commands":[{"offset_us":5000,"replace":{}}]}"#,
+        200,
+    )
+    .await;
+    assert_eq!(report["status"], "completed");
+    assert!(report["sent_us"][0].as_i64().unwrap() >= report["start_us"].as_i64().unwrap() + 5000);
+    worker.begin_shutdown().await.unwrap();
+    s.media.shutdown_all().await.unwrap();
+}
+
+#[tokio::test]
 async fn dispatch_distinguishes_configuration_limits_from_temporary_capacity() {
-    let (s, r, worker) = fixture_with_capacity(1);
+    let (s, r, worker) = fixture_with(|c| c.max_pending = 1);
     s.input.connect(input::Target::Mock).await.unwrap();
     let held = json!({"commands":[{"patch":{"press":["A"]},"hold_us":100}]});
     let rows = json!({"commands":vec![json!({"replace":{}}); s.c.max_commands + 1]});
@@ -697,7 +772,7 @@ async fn dispatch_distinguishes_configuration_limits_from_temporary_capacity() {
 
 #[tokio::test]
 async fn dispatch_preserves_integer_tokens_and_checks_arguments_before_capacity() {
-    let (_, r, input_worker) = fixture_with_capacity(1);
+    let (_, r, input_worker) = fixture_with(|c| c.max_pending = 1);
     let invalid = r#"{"commands":[{"patch":{"left":[101,0]}}]}"#;
     for mcp in [false, true] {
         assert_eq!(

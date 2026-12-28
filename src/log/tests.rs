@@ -619,6 +619,7 @@ fn image_collision_stops_only_images_without_retry() {
         images: true,
         observation: true,
         events_bytes: 1,
+        files: 1, // 診断・アクセスログの保持数はイベントには適用しない。
         ..Settings::default()
     });
     for id in [1, 1, 2] {
