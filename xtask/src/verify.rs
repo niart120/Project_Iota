@@ -165,7 +165,7 @@ fn unpack(path: &Path, dir: &Path, version: &str) -> Result<String> {
     Ok(hash)
 }
 
-async fn post(http: &Client, base: &str, path: &str) -> reqwest::Result<Value> {
+pub async fn post(http: &Client, base: &str, path: &str) -> reqwest::Result<Value> {
     http.post(format!("{base}/api/v1/{path}"))
         .json(&json!({}))
         .send()

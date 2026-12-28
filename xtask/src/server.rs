@@ -45,8 +45,8 @@ pub async fn run(
         // kill_on_drop は保険。失敗時にも一時ディレクトリを破棄する前に回収する。
         child.kill().await?;
     }
-    result.map_err(|_| "IOTA の検査がタイムアウトしました")??;
-    shutdown
+    shutdown?;
+    result.map_err(|_| "IOTA の検査がタイムアウトしました")?
 }
 
 async fn stop(child: &mut Child) -> Result<()> {

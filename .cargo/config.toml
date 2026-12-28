@@ -1,5 +1,6 @@
 [alias]
 xtask = "run --locked -p xtask --"
+soak = "run --locked --release -p xtask -- soak"
 
 [target.x86_64-pc-windows-msvc]
 rustflags = ["-C", "target-feature=+crt-static"]
