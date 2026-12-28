@@ -35,6 +35,8 @@
 
 GitHub Actions では [Release candidate](../.github/workflows/release.yml) を `gh workflow run release.yml --ref main` で手動実行する。起動時点の `main` に対し、PR と同じ CI、梱包、展開後の検査を順に行う。成功時は実行概要に版番号、コミット、ビルド環境、ZIP 名と SHA-256、検査結果を記録する。EXE の SHA-256 はログで確認できる。ZIP とチェックサムはジョブ終了後に残らず、タグやリリースも作成しない。
 
+CI と梱包ジョブはそれぞれ独立して Cargo の依存関係とそのビルド結果をキャッシュする。IOTA と `xtask` のビルド結果、配布 ZIP はキャッシュに含めない。
+
 ローカルでは[ビルド・品質検査](../README.md#サーバー開発)に続き、リポジトリ直下で対象 ZIP を作成・検査する。以下は同じ版を再梱包する場合の例。出力先に同名の配布物があるときは別のディレクトリを選ぶ。
 
 ```powershell
