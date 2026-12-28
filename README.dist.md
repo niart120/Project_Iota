@@ -17,9 +17,9 @@ Windows 11 x64 でゲーム機の入力と映像・音声を扱うローカル I
 
 ### 1. フォルダの展開
 
-`Program Files` のような読み取り専用フォルダを避け、書き込み可能なフォルダ（例: `C:\iota`）に `iota-v1.0.0-windows-x64.zip` を展開します。既定のログ出力先 `logs\` に加え、この手順で `mock.toml` と `frame.png` を作成します。
+`Program Files` のような読み取り専用フォルダを避け、書き込み可能なフォルダ（例: `C:\iota`）に `iota-v1.1.0-windows-x64.zip` を展開します。既定のログ出力先 `logs\` に加え、この手順で `mock.toml` と `frame.png` を作成します。
 
-PowerShell を開き、展開先フォルダへ移動します。必要に応じて `--version` で実行ファイルのバージョン（`iota 1.0.0`）を確認できます。
+PowerShell を開き、展開先フォルダへ移動します。必要に応じて `--version` で実行ファイルのバージョン（`iota 1.1.0`）を確認できます。
 
 ```powershell
 cd C:\iota
