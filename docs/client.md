@@ -125,6 +125,14 @@ finally:
 
 入力送信時刻より後に取得した画像であっても、ゲーム機内での入力認識や画面反映は保証しません。連続配信の受信と世代管理は [映像・音声と Ponkan](media.md) を参照してください。
 
+### RAW 静止画と映像配信の受信バッファ
+
+1080p60 の映像配信（`GET video/stream`）や原寸 RAW 静止画（`POST video/observe`、`format: "raw"`）で時々受信に時間がかかる場合は、**クライアントの TCP 受信バッファ（`SO_RCVBUF`）を 1 接続あたり 8 MiB（8,388,608 バイト）**に設定して、既定値と比較することを推奨します。設定できない HTTP クライアントでも利用できます。
+
+接続前に設定し、既存の接続プールを使っている場合は対象の接続を作り直します。例えば Rust の [hyper-util 0.1.22](https://docs.rs/hyper-util/0.1.22/hyper_util/client/legacy/connect/struct.HttpConnector.html#method.set_recv_buffer_size) では、クライアントの構築に使う `HttpConnector` に `connector.set_recv_buffer_size(Some(8 * 1024 * 1024))` を指定します。1 回の読み取りで 8 MiB を待つ必要はありません。映像は従来どおり 1 枚分を読み切って処理します。
+
+接続数に応じたメモリ使用量と CPU 負荷を確認してください。受信後の処理が追いつかない場合は、画像を使う時点での経過時間も確認します。最新画像だけでよい用途では、受信と画像処理を分け、読み終えた最新の 1 枚だけを処理待ちにします。
+
 ## MCP
 
 Streamable HTTP の URL は `http://127.0.0.1:8000/mcp` です。全 12 ツールの定義は [docs/mcp-tools.json](mcp-tools.json) にあります。
