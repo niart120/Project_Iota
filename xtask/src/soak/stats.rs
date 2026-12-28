@@ -36,8 +36,51 @@ fn distribution(mut samples: Vec<i64>) -> Option<Distribution> {
     })
 }
 
-fn input_stats(rows: &[Sample]) -> Option<Distribution> {
-    distribution(rows.iter().flat_map(|r| r.delays).collect())
+impl Distribution {
+    fn exceeds_input(&self) -> bool {
+        self.median > 2_000 || self.p95 > 5_000 || self.p99 > 10_000
+    }
+
+    fn exceeds_media(&self) -> bool {
+        self.median > 10_000 || self.p95 > 20_000
+    }
+}
+
+struct ControlStats {
+    reserved: Option<Distribution>,
+    immediate: Option<Distribution>,
+    mcp: Option<Distribution>,
+    raw: Option<Distribution>,
+    png: Option<Distribution>,
+}
+
+impl ControlStats {
+    fn from_rows(rows: &[Sample]) -> Self {
+        let metric = |value: fn(&Sample) -> i64| distribution(rows.iter().map(value).collect());
+        Self {
+            reserved: distribution(rows.iter().flat_map(|r| r.delays).collect()),
+            immediate: metric(|r| r.immediate_us),
+            mcp: metric(|r| r.observe_us),
+            raw: metric(|r| r.raw.response_us),
+            png: metric(|r| r.png.response_us),
+        }
+    }
+
+    fn review(&self, period: &str, review: &mut BTreeSet<String>) {
+        let input = Distribution::exceeds_input as fn(&Distribution) -> bool;
+        let media = Distribution::exceeds_media as fn(&Distribution) -> bool;
+        for (name, stats, exceeds) in [
+            ("予約入力", &self.reserved, input),
+            ("即時入力", &self.immediate, input),
+            ("MCP PNG", &self.mcp, media),
+            ("HTTP RAW", &self.raw, media),
+            ("HTTP PNG", &self.png, media),
+        ] {
+            if stats.as_ref().is_some_and(exceeds) {
+                review.insert(format!("{name}: {period}で遅延超過"));
+            }
+        }
+    }
 }
 
 #[derive(Default)]
@@ -102,7 +145,7 @@ impl Records {
         if row.max_gap_us > 1_000_000 {
             self.review.insert(format!("{name}: 受信間隔が1秒超"));
         }
-        if latency.median > 10_000 || latency.p95 > 20_000 {
+        if latency.exceeds_media() {
             self.review
                 .insert(format!("{name}: {}秒までの区間で遅延超過", row.end_s));
         }
@@ -157,7 +200,7 @@ impl Trial<'_> {
                 samples.push(i64::from_le_bytes(b));
             }
             let stats = distribution(samples).ok_or("配信標本がありません")?;
-            if stats.median > 10_000 || stats.p95 > 20_000 {
+            if stats.exceeds_media() {
                 review.insert(format!("{name}: 全期間で遅延超過"));
             }
             streams.insert(
@@ -166,18 +209,13 @@ impl Trial<'_> {
                 "missed":total.missed,"max_gap_us":total.max_gap_us}),
             );
         }
-        let input = input_stats(&self.inputs);
-        if input.as_ref().is_some_and(|d| d.early > 0) {
+        let stats = ControlStats::from_rows(&self.inputs);
+        if stats.reserved.as_ref().is_some_and(|d| d.early > 0) {
             failed.push("早期送信");
         }
-        let late = |d: &Distribution| d.median > 2000 || d.p95 > 5000 || d.p99 > 10000;
-        if input.as_ref().is_some_and(late) {
-            review.insert("入力: 全期間で遅延超過".into());
-        }
+        stats.review("全期間", review);
         for (i, rows) in self.inputs.chunks(60).enumerate() {
-            if input_stats(rows).as_ref().is_some_and(late) {
-                review.insert(format!("入力: {}秒からの区間で遅延超過", i * 60));
-            }
+            ControlStats::from_rows(rows).review(&format!("{}秒からの区間", i * 60), review);
         }
         if self
             .inputs
@@ -238,14 +276,44 @@ impl Trial<'_> {
             |value: fn(&Sample) -> i64| distribution(self.inputs.iter().map(value).collect());
         Ok(json!({
             "verdict":verdict,"missing":missing,"failed":failed,"review":review,
-            "elapsed_us":elapsed,"streams":streams,"input_us":input,"observations":self.inputs.len(),
+            "elapsed_us":elapsed,"streams":streams,"input_us":stats.reserved,"observations":self.inputs.len(),
             "min_margin_us":self.inputs.iter().map(|r|r.margin_us).min(),
-            "observe_us":metric(|r|r.observe_us),
+            "observe_us":stats.mcp,
             "observe_age_us":metric(|r|r.observe_age_us),
-            "immediate_us":metric(|r|r.immediate_us),
-            "raw_us":metric(|r|r.raw.response_us),"raw_age_us":metric(|r|r.raw.age_us),
-            "png_us":metric(|r|r.png.response_us),"png_age_us":metric(|r|r.png.age_us),
+            "immediate_us":stats.immediate,
+            "raw_us":stats.raw,"raw_age_us":metric(|r|r.raw.age_us),
+            "png_us":stats.png,"png_age_us":metric(|r|r.png.age_us),
             "cpu_cores":cpu_cores
         }))
+    }
+}
+
+#[test]
+fn latency_review_separates_routes_and_allows_exact_limits() {
+    // 100 件の分布で中央値・p95・p99 の境界を独立に確認する。
+    let input = |p99| distribution([vec![2_000; 50], vec![5_000; 45], vec![p99; 5]].concat());
+    let image =
+        |median, p95| distribution([vec![median; 50], vec![p95; 45], vec![50_000; 5]].concat());
+    let mut stats = ControlStats {
+        reserved: input(10_000),
+        immediate: input(10_000),
+        mcp: image(10_000, 20_000),
+        raw: image(10_000, 20_000),
+        png: image(10_000, 20_000),
+    };
+    let mut review = BTreeSet::new();
+    stats.review("全期間", &mut review);
+    assert!(review.is_empty());
+    stats.immediate = input(10_001);
+    stats.raw = image(10_000, 20_001);
+    stats.png = image(10_001, 20_000);
+    stats.review("120秒からの区間", &mut review);
+    assert_eq!(review.len(), 3);
+    for label in ["即時入力", "HTTP RAW", "HTTP PNG"] {
+        assert!(
+            review
+                .iter()
+                .any(|r| r.contains(label) && r.contains("120秒"))
+        );
     }
 }
