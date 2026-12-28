@@ -4,7 +4,7 @@
 
 ## 接続から受信まで
 
-同一 PC の `http://127.0.0.1:8000/api/v1/` を使用します。`POST` にはすべて `Content-Type: application/json` と本文（引数なしは `{}`）を付けます。
+同一 PC の `http://127.0.0.1:10740/api/v1/` を使用します。`POST` にはすべて `Content-Type: application/json` と本文（引数なしは `{}`）を付けます。
 
 1. **列挙**: `POST video/list` または `POST audio/list` に `{}` を送ります。
    - `devices` に `device`（接続用識別子）と `name`（表示名）の配列が返ります。
@@ -37,7 +37,7 @@
 模擬映像（1920×1080・60 fps）と模擬音声（48 kHz・2ch・`s16le`）を受け取る例です。
 
 ```powershell
-$base = 'http://127.0.0.1:8000/api/v1'
+$base = 'http://127.0.0.1:10740/api/v1'
 $opts = @{ Method = 'Post'; ContentType = 'application/json'; Body = '{}' }
 $vg = (Invoke-RestMethod @opts "$base/video/format").generation
 $ag = (Invoke-RestMethod @opts "$base/audio/format").generation
@@ -56,7 +56,7 @@ from urllib.error import HTTPError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
-BASE = "http://127.0.0.1:8000/api/v1"
+BASE = "http://127.0.0.1:10740/api/v1"
 SAMPLE_BYTES = {"u8": 1, "s16le": 2, "s24le": 3, "s32le": 4, "f32le": 4, "f64le": 8}
 
 def post(path):
@@ -127,7 +127,7 @@ def stream_audio(max_blocks=5, frames_per_block=480):
 from iota_client import Client, models as m
 from iota_client.api.video import video_format, video_observe
 
-with Client(base_url="http://127.0.0.1:8000/api/v1") as client:
+with Client(base_url="http://127.0.0.1:10740/api/v1") as client:
     shot = video_observe.sync_detailed(client=client, body=m.Observe(after_us=0))
     if shot.status_code != 200:
         raise RuntimeError(shot.parsed)
@@ -155,7 +155,7 @@ with Client(base_url="http://127.0.0.1:8000/api/v1") as client:
 import createClient from "openapi-fetch";
 import type { paths } from "./schema.js";
 
-const client = createClient<paths>({ baseUrl: "http://127.0.0.1:8000/api/v1" });
+const client = createClient<paths>({ baseUrl: "http://127.0.0.1:10740/api/v1" });
 const shot = await client.POST("/video/observe", {
   body: { format: "png" as const, after_us: 0 },
   parseAs: "arrayBuffer",

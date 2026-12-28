@@ -9,6 +9,16 @@ use axum::{
 use serde_json::{Value, json};
 use tower::ServiceExt;
 
+#[test]
+fn default_port_with_no_config_or_omitted_port() {
+    assert_eq!(Config::load(None).unwrap().port, 10740);
+    let empty = tempfile::NamedTempFile::new().unwrap();
+    assert_eq!(
+        Config::load(Some(empty.path().to_owned())).unwrap().port,
+        10740
+    );
+}
+
 #[track_caller]
 pub(crate) fn run_dir(root: &tempfile::TempDir) -> std::path::PathBuf {
     let mut entries = std::fs::read_dir(root).unwrap();
@@ -22,6 +32,10 @@ pub(crate) fn run_dir(root: &tempfile::TempDir) -> std::path::PathBuf {
         "起動ごとに作成するディレクトリは1つです"
     );
     dir
+}
+
+pub(crate) fn default_host() -> String {
+    format!("localhost:{}", Config::default().port)
 }
 
 pub(crate) fn fixture() -> (App, Router, input::InputWorker) {
@@ -55,7 +69,7 @@ pub(crate) async fn response(
             Request::builder()
                 .method(method)
                 .uri(path)
-                .header("host", "localhost:8000")
+                .header("host", default_host())
                 .header("accept", "application/json, text/event-stream")
                 .header("content-type", "application/json")
                 .body(body.into())
@@ -430,16 +444,17 @@ async fn mcp_uses_confirmed_connection_and_reports_partial_success() {
 async fn mcp_transport_rejects_invalid_requests_before_invoking_tools() {
     let (_, r, input_worker) = fixture();
     const ACCEPT: &str = "application/json, text/event-stream";
+    let origin = format!("http://{}", default_host());
     for (origin, accept, expected) in [
-        ("http://localhost:8000", "text/plain", 406),
+        (origin.as_str(), "text/plain", 406),
         ("http://example.org", ACCEPT, 403),
-        ("http://localhost:8000", ACCEPT, 200),
+        (origin.as_str(), ACCEPT, 200),
     ] {
         let res = r
             .clone()
             .oneshot(
                 Request::post("/mcp")
-                    .header("host", "localhost:8000")
+                    .header("host", default_host())
                     .header("origin", origin)
                     .header("content-type", "application/json")
                     .header("accept", accept)
@@ -458,7 +473,7 @@ async fn mcp_transport_rejects_invalid_requests_before_invoking_tools() {
 
 async fn mcp_request(r: &Router, version: &str, method: &str) -> Value {
     let mut req = Request::post("/mcp")
-        .header("host", "localhost:8000")
+        .header("host", default_host())
         .header("content-type", "application/json")
         .header("accept", "application/json, text/event-stream")
         .header("Mcp-Protocol-Version", version)

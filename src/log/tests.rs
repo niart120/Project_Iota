@@ -32,7 +32,7 @@ async fn diagnostics_http_errors_include_transport_rejections_once() {
 
     let entries = diagnostics(Level::Info, async |router| {
         let bad_accept = Request::post("/mcp")
-            .header("host", "localhost:8000")
+            .header("host", crate::tests::default_host())
             .header("accept", "application/json")
             .header("content-type", "application/json")
             .body(Body::from("{}"))

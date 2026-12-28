@@ -672,9 +672,15 @@ async fn stalled_reader_loses_only_its_stream_while_input_and_video_continue() {
     peer.set_recv_buffer_size(4096).unwrap();
     let mut peer = peer.connect(addr).await.unwrap();
     timeout(Duration::from_secs(5), async {
-        peer.write_all(b"GET /api/v1/video/stream HTTP/1.1\r\nHost: localhost:8000\r\n\r\n")
-            .await
-            .unwrap();
+        peer.write_all(
+            format!(
+                "GET /api/v1/video/stream HTTP/1.1\r\nHost: {}\r\n\r\n",
+                crate::tests::default_host()
+            )
+            .as_bytes(),
+        )
+        .await
+        .unwrap();
         let mut status = [0; 12];
         peer.read_exact(&mut status).await.unwrap();
         assert_eq!(&status, b"HTTP/1.1 200");
