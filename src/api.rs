@@ -69,9 +69,10 @@ fn http_api() -> OpenApiRouter<App> {
 
 /// サーバー時計を読む
 ///
-/// 現在の QPC をマイクロ秒で返す。絶対時刻 at_us に使う場合は通信・受付に必要な余裕を加える。
+/// 現在の QPC をマイクロ秒で返す。`start_us`、`at_us`、`sent_us`、`after_us` と同じ PC の単調増加時計を使う。
+/// 例の `now_us = 4800000` から 200 ms 後に送る場合は `at_us = 5000000`。過去の予定は速やかに送信されるため、通信と受付の時間を見込む。
 #[utoipa::path(post, path = "/clock", tag = "server", operation_id = "clock",
-    request_body(content = ref(schema::<Empty>())),
+    request_body(content = ref(schema::<Empty>()), example = json!({})),
     responses((status = 200, description = "サーバー時計を読む。", body = ref(schema::<Clock>()),
         examples(
             ("QPC" = (value = json!({"clock":"QPC","now_us":4800000})))
@@ -82,9 +83,11 @@ async fn read_clock(_: Args<Empty>) -> Json<Clock> {
 }
 /// 全機器と設定上限を確認する
 ///
-/// 各機器の状態と記録障害を確認する。instance_id が変わった場合は以前の予約 ID と接続世代を破棄する。mcp は省略時の撮影寸法、limits.max_captures は最終画像を含む枠数の上限。
+/// `instance_id` が変わったら、以前の予約 ID・接続世代・形式情報を破棄する。各機器の状態は個別に取得するため、並行操作で途中から変わり得る。
+///
+/// `limits` で自動解除を含む命令数、予約枠、完了履歴、待機時間の上限を確認する。`mcp` の撮影寸法と `limits.max_captures` は MCP 用。記録障害は `recording_errors` に入る。
 #[utoipa::path(post, path = "/status", tag = "server", operation_id = "status",
-    request_body(content = ref(schema::<Empty>())),
+    request_body(content = ref(schema::<Empty>()), example = json!({})),
     responses((status = 200, description = "全機器と設定上限を確認する。", body = ref(schema::<Status>()),
         examples(
             ("disconnected" = (value = json!(samples::status_disconnected())))

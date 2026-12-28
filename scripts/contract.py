@@ -41,11 +41,13 @@ def request_schema(operation):
 
 def check_examples():
     def check_content(body, status=None):
-        for media in resolve(body).get("content", {}).values():
+        for mime, media in resolve(body).get("content", {}).items():
             validator = schemas.evolve(schema=media["schema"])
             values = [resolve(e)["value"] for e in media.get("examples", {}).values()]
             if "example" in media:
                 values.append(media["example"])
+            if mime == "application/json" and status in (None, "200"):
+                assert values, ("missing JSON example", media["schema"])
             for value in values:
                 validator.validate(value)
                 if status is not None and isinstance(value, dict):

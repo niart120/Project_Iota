@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "IOTA HTTP API",
-    "description": "同一 PC 上のゲーム機器を操作・観測する。認証や事前セッションは不要。Host は 127.0.0.1 または localhost と待受ポートを使い、Origin は省略するか同じ条件の HTTP オリジンを使う。POST は application/json のオブジェクトを送り、引数がない場合も {} を送る。本文は最大 4 MiB。未知の引数は拒否する。応答では未知の項目を読み飛ばす。replace に使える State と再接続に使える InputTarget の項目は固定する。キーは同じオブジェクト内で重複させない。整数は小数点・指数なし、ゼロは 0 と書く。時刻と時間は整数マイクロ秒。エラー時は application/problem+json の code で判定する。各操作の例は既知のコードを示す。問題と入力終了理由の code は追加され得る。未知の問題では入力を自動再送しない。",
+    "description": "同じ PC 上の IOTA に接続する。認証や事前セッションは不要。最初に `POST /api/v1/status` に `{}` を送り、接続状態と上限を確認する。\n\n**接続と共有範囲**\n\n- `Host` は `127.0.0.1` または `localhost` と待受ポートを使う。`Origin` は省略するか、同じ待受先の HTTP オリジンを使う。CORS で外部サイトには公開しない。\n- 全クライアントが機器・押下状態・予約を共有する。通信を切っても受理済みの予約と押下は残る。\n\n**要求と応答**\n\n- POST の本文は `application/json` のオブジェクト（最大 4 MiB）。引数がなくても `{}` を送る。未知の項目、重複キー、明示的な `null` は送らない。\n- 整数は小数点や指数を使わず、ゼロは `0` と書く。時刻と時間は符号付き 64 ビットの整数マイクロ秒。JavaScript では安全な整数の範囲に注意する。\n- 応答の未知の項目は読み飛ばす。再利用できる `State` と `InputTarget` の項目は固定。\n- エラーは `application/problem+json` の `code` で判定する。掲載例にないエラーや入力終了理由もあり得る。実行状況が不明な入力を自動再送しない。",
     "license": {
       "name": "MIT",
       "identifier": "MIT"
@@ -211,7 +211,8 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/Empty"
-              }
+              },
+              "example": {}
             }
           },
           "required": true
@@ -320,7 +321,8 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/Empty"
-              }
+              },
+              "example": {}
             }
           },
           "required": true
@@ -414,7 +416,8 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/Empty"
-              }
+              },
+              "example": {}
             }
           },
           "required": true
@@ -526,7 +529,8 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/Empty"
-              }
+              },
+              "example": {}
             }
           },
           "required": true
@@ -597,7 +601,7 @@
           "audio"
         ],
         "summary": "音声の連続配信を受け取る",
-        "description": "取得した PCM をチャンネル交互に送る。rate、channels、sample は audio/format で確認する。未送信分が保持時間を超えると古いデータを破棄する。 本文にヘッダーや時刻は付かない。本文を一括取得せずストリーミング受信を使う。HTTP チャンク境界はデータの区切りと一致しない。途切れた末尾の不完全なデータは捨て、再接続時に形式を確認し直す。",
+        "description": "PCM をチャンネル交互に送る。`s16le` では 1 サンプル組が `2 × channels` バイト。未送信分が保持時間を超えると古いデータを破棄する。本文中にヘッダーや時刻は付かない。\n\n本文は逐次読み取り、HTTP チャンクをまたいで組み立てる。配信終了時は末尾の不完全なデータを捨てる。終了時や `409 format_changed` では接続状態を確認し、`/audio/format` で形式と世代を再取得する。",
         "operationId": "audio_stream",
         "parameters": [
           {
@@ -691,14 +695,15 @@
           "server"
         ],
         "summary": "サーバー時計を読む",
-        "description": "現在の QPC をマイクロ秒で返す。絶対時刻 at_us に使う場合は通信・受付に必要な余裕を加える。",
+        "description": "現在の QPC をマイクロ秒で返す。`start_us`、`at_us`、`sent_us`、`after_us` と同じ PC の単調増加時計を使う。\n例の `now_us = 4800000` から 200 ms 後に送る場合は `at_us = 5000000`。過去の予定は速やかに送信されるため、通信と受付の時間を見込む。",
         "operationId": "clock",
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/Empty"
-              }
+              },
+              "example": {}
             }
           },
           "required": true
@@ -762,7 +767,7 @@
           "input"
         ],
         "summary": "操作列の実行終了まで待つ",
-        "description": "各行で patch（差分）か replace（全置換）を指定する。全行に at_us を指定する絶対列と、開始からの offset_us を使う相対列は混在できない。hold_us は押下などの非中立要素だけの解除を予約する。未対応操作や予約枠不足があれば全体を拒否する。受付後の通信切断で予約は消えない。 待機上限はない。HTTP 200 でも取消や送信失敗があり得るため status と sent を確認する。同期結果は再照会用に保存しない。",
+        "description": "待機上限はない。HTTP 200 でも取消や送信失敗があり得るため `status` と `sent` を確認する。結果は再照会できない。個別に照会・取消する場合は `/input/dispatch` を使う。\n\n各行で `patch`（差分）か `replace`（全置換）を指定する。全行に `at_us` を指定する絶対列と、開始からの経過時間 `offset_us`（省略時 0）を使う相対列は混在できない。\n`hold_us` はその行の予定時刻を基準に非中立要素だけの解除を予約する。未対応操作や予約枠不足があれば全体を拒否する。受付後の通信切断で予約は消えない。\n\n例では A の押下と 80 ms 後の自動解除で計 2 命令。失敗例では押下の送信だけが成功している。",
         "operationId": "input_act",
         "requestBody": {
           "content": {
@@ -771,15 +776,6 @@
                 "$ref": "#/components/schemas/Sequence"
               },
               "examples": {
-                "neutral": {
-                  "value": {
-                    "commands": [
-                      {
-                        "replace": {}
-                      }
-                    ]
-                  }
-                },
                 "timed_press": {
                   "value": {
                     "commands": [
@@ -808,7 +804,21 @@
                   "$ref": "#/components/schemas/Result"
                 },
                 "examples": {
-                  "partial_failure": {
+                  "success": {
+                    "value": {
+                      "reason": null,
+                      "request_id": "b16b6f51c9c14d45bfc960f463a61cc0-r17",
+                      "sent": 2,
+                      "sent_us": [
+                        5000120,
+                        5080040
+                      ],
+                      "start_us": 5000000,
+                      "status": "completed",
+                      "total": 2
+                    }
+                  },
+                  "write_failed": {
                     "value": {
                       "reason": {
                         "code": "write_failed",
@@ -821,20 +831,6 @@
                       ],
                       "start_us": 5000000,
                       "status": "failed",
-                      "total": 2
-                    }
-                  },
-                  "success": {
-                    "value": {
-                      "reason": null,
-                      "request_id": "b16b6f51c9c14d45bfc960f463a61cc0-r17",
-                      "sent": 2,
-                      "sent_us": [
-                        5000120,
-                        5080040
-                      ],
-                      "start_us": 5000000,
-                      "status": "completed",
                       "total": 2
                     }
                   }
@@ -948,7 +944,7 @@
           "input"
         ],
         "summary": "指定した要求の未送信命令を取り消す",
-        "description": "解除予約も取り消すため、現在の押下は残る。終了済みなら保持中の結果を返す。全入力を解除するには input/stop を使う。",
+        "description": "`dispatch` が返した `request_id` を指定する。例では A の押下だけが送信済みで、自動解除の取消後も A は押されたままになる。終了済みなら保持中の結果を返す。全入力を解除するには `/input/stop` を使う。",
         "operationId": "input_cancel",
         "requestBody": {
           "content": {
@@ -1057,14 +1053,15 @@
           "input"
         ],
         "summary": "全要求の未送信命令を取り消す",
-        "description": "同期操作を含めて全予約を取り消す。現在のボタンやスティックの状態は維持する。",
+        "description": "全クライアントの `act` と `dispatch` の未送信命令を取り消す。`cancelled` は取り消した要求数。自動解除も取り消すため現在の押下は残る。押下も解除する場合は `/input/stop` を使う。",
         "operationId": "input_cancel_all",
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/Empty"
-              }
+              },
+              "example": {}
             }
           },
           "required": true
@@ -1346,7 +1343,8 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/Empty"
-              }
+              },
+              "example": {}
             }
           },
           "required": true
@@ -1441,7 +1439,7 @@
           "input"
         ],
         "summary": "操作列を予約して ID を受け取る",
-        "description": "各行で patch（差分）か replace（全置換）を指定する。全行に at_us を指定する絶対列と、開始からの offset_us を使う相対列は混在できない。hold_us は押下などの非中立要素だけの解除を予約する。未対応操作や予約枠不足があれば全体を拒否する。受付後の通信切断で予約は消えない。 受付後すぐに request_id と開始予定時刻を返す。完了の確認は input/poll を使う。",
+        "description": "受付後すぐに `request_id` と開始予定時刻を返す。送信結果は `/input/poll` で確認する。個別取消には `/input/cancel` を使う。\n\n各行で `patch`（差分）か `replace`（全置換）を指定する。全行に `at_us` を指定する絶対列と、開始からの経過時間 `offset_us`（省略時 0）を使う相対列は混在できない。\n`hold_us` はその行の予定時刻を基準に非中立要素だけの解除を予約する。未対応操作や予約枠不足があれば全体を拒否する。受付後の通信切断で予約は消えない。\n\n絶対時刻の例は `/clock` の値をもとに時刻を置き換える。相対時刻の例では A を 80 ms 押し、開始から 120 ms 後に B を 80 ms 押す。自動解除を含めて 4 命令になる。",
         "operationId": "input_dispatch",
         "requestBody": {
           "content": {
@@ -1450,6 +1448,53 @@
                 "$ref": "#/components/schemas/Sequence"
               },
               "examples": {
+                "absolute": {
+                  "value": {
+                    "commands": [
+                      {
+                        "at_us": 5000000,
+                        "hold_us": 80000,
+                        "replace": {
+                          "buttons": [
+                            "A"
+                          ]
+                        }
+                      }
+                    ]
+                  }
+                },
+                "neutral": {
+                  "value": {
+                    "commands": [
+                      {
+                        "replace": {}
+                      }
+                    ]
+                  }
+                },
+                "relative": {
+                  "value": {
+                    "commands": [
+                      {
+                        "hold_us": 80000,
+                        "patch": {
+                          "press": [
+                            "A"
+                          ]
+                        }
+                      },
+                      {
+                        "hold_us": 80000,
+                        "offset_us": 120000,
+                        "patch": {
+                          "press": [
+                            "B"
+                          ]
+                        }
+                      }
+                    ]
+                  }
+                },
                 "timed_press": {
                   "value": {
                     "commands": [
@@ -1601,7 +1646,8 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/Empty"
-              }
+              },
+              "example": {}
             }
           },
           "required": true
@@ -1708,7 +1754,7 @@
           "input"
         ],
         "summary": "操作の進捗または完了結果を取得する",
-        "description": "dispatch の request_id を指定する。既定は即時応答。待機時間が満了した場合もその時点の結果を返す。終了結果は完了順に limits.history 件まで保持する。",
+        "description": "`dispatch` が返した `request_id` を指定する。`wait_us` の省略時と 0 は即時応答。待機満了でも操作は継続し、`pending` または `running` なら同じ ID で再照会できる。\n\n`completed`、`cancelled`、`failed` は終了状態。`sent_us` は送信できた分の PC 側の送信開始時刻。終了結果は完了順に `limits.history` 件まで保持する。",
         "operationId": "input_poll",
         "requestBody": {
           "content": {
@@ -1868,7 +1914,8 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/Empty"
-              }
+              },
+              "example": {}
             }
           },
           "required": true
@@ -1988,14 +2035,15 @@
           "input"
         ],
         "summary": "全入力を解除して全予約を取り消す",
-        "description": "全解除と全取消の間にほかの入力を挟まない。停止後も新しい要求を受け付ける。",
+        "description": "全クライアントの予約を取り消し、接続中なら `cancelled` が 0 でも全解除を送信する。取消と全解除の間に他の入力は挟まない。未接続でも成功する。接続は維持し、停止後も新しい要求を受け付ける。",
         "operationId": "input_stop",
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/Empty"
-              }
+              },
+              "example": {}
             }
           },
           "required": true
@@ -2085,14 +2133,15 @@
           "server"
         ],
         "summary": "全機器と設定上限を確認する",
-        "description": "各機器の状態と記録障害を確認する。instance_id が変わった場合は以前の予約 ID と接続世代を破棄する。mcp は省略時の撮影寸法、limits.max_captures は最終画像を含む枠数の上限。",
+        "description": "`instance_id` が変わったら、以前の予約 ID・接続世代・形式情報を破棄する。各機器の状態は個別に取得するため、並行操作で途中から変わり得る。\n\n`limits` で自動解除を含む命令数、予約枠、完了履歴、待機時間の上限を確認する。`mcp` の撮影寸法と `limits.max_captures` は MCP 用。記録障害は `recording_errors` に入る。",
         "operationId": "status",
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/Empty"
-              }
+              },
+              "example": {}
             }
           },
           "required": true
@@ -2374,7 +2423,8 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/Empty"
-              }
+              },
+              "example": {}
             }
           },
           "required": true
@@ -2483,7 +2533,8 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/Empty"
-              }
+              },
+              "example": {}
             }
           },
           "required": true
@@ -2578,7 +2629,8 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/Empty"
-              }
+              },
+              "example": {}
             }
           },
           "required": true
@@ -2683,7 +2735,7 @@
           "video"
         ],
         "summary": "最新の静止画を取得する",
-        "description": "両方省略または wait_us: 0 のみなら即時に最新画像を返す。wait_us 単独の正値では要求時刻より後、after_us 指定時はその値より後の最新画像を待つ。後者の待機時間は省略時 limits.max_wait_us、0 なら即時判定。寸法指定があれば縦横比を保って縮小する。raw は行末の余白がない BGR24。応答ヘッダーに実際の寸法、取得時刻、接続世代を返す。",
+        "description": "`{}` で最新の PNG を取得する。`wait_us` だけを正値にすると要求時刻より後の画像を待つ。`after_us` を指定すると、その値を厳密に超える取得時刻の画像を待つ。この場合の待機時間は省略時 `limits.max_wait_us`。いずれも `wait_us: 0` なら即時判定する。\n\n入力後の例では `sent_us` の最後の値を `after_us` に渡す。PC 側の送信開始より後に取得した画像でも、ゲームへの反映は保証されない。待機切れなら入力を再送せず、観測をやり直す。\n\n指定寸法内に縦横比を保って縮小する。`raw` は行末の余白がない BGR24。実寸・取得時刻・接続世代は応答の `X-Iota-*` ヘッダーで確認する。",
         "operationId": "video_observe",
         "requestBody": {
           "content": {
@@ -2702,6 +2754,12 @@
                 },
                 "latest": {
                   "value": {}
+                },
+                "next_png": {
+                  "value": {
+                    "max_width": 640,
+                    "wait_us": 1000000
+                  }
                 }
               }
             }
@@ -2824,7 +2882,8 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/Empty"
-              }
+              },
+              "example": {}
             }
           },
           "required": true
@@ -2896,7 +2955,7 @@
           "video"
         ],
         "summary": "映像の連続配信を受け取る",
-        "description": "左上から行順に BGR24 を送る。1 枚は width × height × 3 バイト。送信中の画像が完了したら、最新の未送信画像を選ぶ。 本文にヘッダーや時刻は付かない。本文を一括取得せずストリーミング受信を使う。HTTP チャンク境界はデータの区切りと一致しない。途切れた末尾の不完全なデータは捨て、再接続時に形式を確認し直す。",
+        "description": "左上から行順に BGR24 を送る。1 枚は `width × height × 3` バイト。送信中の画像が完了したら、最新の未送信画像を選ぶ。本文中にヘッダーや時刻は付かない。\n\n本文は逐次読み取り、HTTP チャンクをまたいで組み立てる。配信終了時は末尾の不完全なデータを捨てる。終了時や `409 format_changed` では接続状態を確認し、`/video/format` で形式と世代を再取得する。",
         "operationId": "video_stream",
         "parameters": [
           {

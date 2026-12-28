@@ -71,6 +71,47 @@ HTTP と MCP で共通する JSON 表記の制約です。
 - 連続配信（`video/stream`、`audio/stream`）のみ `GET`、その他はすべて `POST` です。
 - `POST` は `Content-Type: application/json`、最大 4 MiB。引数がない場合も本文に `{}` を送ります。
 
+### TypeScript で A を 80 ms 押す
+
+Node.js 24 で、接続先と同じ版の `openapi.json` を作業ディレクトリに置きます。以下は入力を `mock` に設定した専用の IOTA で試す例です。実機を接続したプロセスや他のクライアントと共有している環境では実行しないでください。
+
+```powershell
+npm install openapi-fetch@0.15.2
+npm install -D openapi-typescript@7.13.0 typescript@5.9.3
+npx openapi-typescript openapi.json --default-non-nullable false -o schema.d.ts
+```
+
+以下を `press.mts` に保存します。ポートを変更した場合は `baseUrl` を合わせてください。
+
+```ts
+import createClient from "openapi-fetch";
+import type { paths } from "./schema.js";
+
+const client = createClient<paths>({ baseUrl: "http://127.0.0.1:10740/api/v1" });
+const input = await client.POST("/input/status", { body: {} });
+const target = input.data?.target;
+if (!target || !("device" in target) || target.device !== "mock") {
+  throw new Error("模擬入力が必要です");
+}
+
+const result = await client.POST("/input/act", {
+  body: { commands: [{ patch: { press: ["A"] }, hold_us: 80_000 }] },
+});
+if (!result.data) throw new Error(JSON.stringify(result.error));
+const { status, sent, sent_us, reason } = result.data;
+if (status !== "completed" || sent !== 2) {
+  throw new Error(JSON.stringify({ status, sent, reason }));
+}
+console.log(sent_us);
+```
+
+```powershell
+npx tsc --strict --noEmit --target es2022 --module nodenext press.mts
+node press.mts
+```
+
+押下と自動解除で 2 回分の送信時刻が出ます。通信が途切れた場合、受理済みの入力は継続します。結果を後から確認する必要がある場合は `dispatch` と `poll` を使います。
+
 ### Python 標準ライブラリでの最小例
 
 3 系統を `mock` で起動した状態で実行できます。静止画の画素から操作を選び、予約送信後の時刻より新しい画像を取得します。

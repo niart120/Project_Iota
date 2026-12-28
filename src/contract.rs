@@ -15,7 +15,19 @@ use utoipa::{
 
 #[derive(OpenApi)]
 #[openapi(
-    info(title="IOTA HTTP API",version="1.0.0",description="同一 PC 上のゲーム機器を操作・観測する。認証や事前セッションは不要。Host は 127.0.0.1 または localhost と待受ポートを使い、Origin は省略するか同じ条件の HTTP オリジンを使う。POST は application/json のオブジェクトを送り、引数がない場合も {} を送る。本文は最大 4 MiB。未知の引数は拒否する。応答では未知の項目を読み飛ばす。replace に使える State と再接続に使える InputTarget の項目は固定する。キーは同じオブジェクト内で重複させない。整数は小数点・指数なし、ゼロは 0 と書く。時刻と時間は整数マイクロ秒。エラー時は application/problem+json の code で判定する。各操作の例は既知のコードを示す。問題と入力終了理由の code は追加され得る。未知の問題では入力を自動再送しない。"),
+    info(title="IOTA HTTP API",version="1.0.0",description=r#"同じ PC 上の IOTA に接続する。認証や事前セッションは不要。最初に `POST /api/v1/status` に `{}` を送り、接続状態と上限を確認する。
+
+**接続と共有範囲**
+
+- `Host` は `127.0.0.1` または `localhost` と待受ポートを使う。`Origin` は省略するか、同じ待受先の HTTP オリジンを使う。CORS で外部サイトには公開しない。
+- 全クライアントが機器・押下状態・予約を共有する。通信を切っても受理済みの予約と押下は残る。
+
+**要求と応答**
+
+- POST の本文は `application/json` のオブジェクト（最大 4 MiB）。引数がなくても `{}` を送る。未知の項目、重複キー、明示的な `null` は送らない。
+- 整数は小数点や指数を使わず、ゼロは `0` と書く。時刻と時間は符号付き 64 ビットの整数マイクロ秒。JavaScript では安全な整数の範囲に注意する。
+- 応答の未知の項目は読み飛ばす。再利用できる `State` と `InputTarget` の項目は固定。
+- エラーは `application/problem+json` の `code` で判定する。掲載例にないエラーや入力終了理由もあり得る。実行状況が不明な入力を自動再送しない。"#),
     servers((url="http://127.0.0.1:{port}/api/v1", variables(("port"=(default="10740"))))),
     tags(
         (name="server",description="起動状態と QPC 時計"),
