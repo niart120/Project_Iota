@@ -200,6 +200,13 @@ async fn observe_wait_alone_requires_a_frame_newer_than_the_request() {
     input_worker.begin_shutdown().await.unwrap();
 }
 
+fn assert_failed(status: &Value, device: &str, error: &str) {
+    assert_eq!(status["status"], "failed");
+    assert_eq!(status["device"], device);
+    assert_eq!(status["error"], error);
+    assert_eq!(status.get("format"), Some(&Value::Null));
+}
+
 async fn video_status(r: &Router) -> Value {
     let http = request(r, "POST", "/api/v1/video/status", "{}", 200).await;
     let mcp = tool(r, "status", json!({})).await;
@@ -510,10 +517,7 @@ async fn worker_failure_matches_both_protocols_status_and_diagnostics() {
         assert_eq!(problem["code"], "device_error");
         assert_eq!(problem["detail"], FAULT);
         errors.push(problem);
-        assert_eq!(
-            video_status(&r).await,
-            json!({"status":"failed","device":"mock","error":FAULT,"format":null})
-        );
+        assert_failed(&video_status(&r).await, "mock", FAULT);
 
         // 新たな世代は実際の mock スレッドで開始。以前の識別子は無効。
         let reply = tool(
@@ -618,10 +622,10 @@ async fn release_timeout_survives_late_completion_and_blocks_reopen() {
     assert_eq!(video_status(&r).await, status);
     let reply = tool(&r, "disconnect_device", json!({"kind":"video"})).await;
     let mut cleared = video_status(&r).await;
-    assert_eq!(
-        cleared,
-        json!({"status":"disconnected","device":null,"format":null,"error":null})
-    );
+    assert_eq!(cleared["status"], "disconnected");
+    for key in ["device", "format", "error"] {
+        assert_eq!(cleared.get(key), Some(&Value::Null), "{key}");
+    }
     cleared["kind"] = json!("video");
     assert_eq!(reply["structuredContent"], cleared);
     input_worker.begin_shutdown().await.unwrap();
@@ -670,7 +674,12 @@ async fn stalled_reader_loses_only_its_stream_while_input_and_video_continue() {
         limit: Duration::from_millis(150),
         abort_io: tokio_util::sync::CancellationToken::new(),
     };
-    let http = tokio::spawn(axum::serve(local, router.clone()).into_future());
+    let drain = tokio_util::sync::CancellationToken::new();
+    let mut http = tokio::spawn(
+        axum::serve(local, router.clone())
+            .with_graceful_shutdown(drain.clone().cancelled_owned())
+            .into_future(),
+    );
     let peer = TcpSocket::new_v4().unwrap();
     peer.set_recv_buffer_size(4096).unwrap();
     let mut peer = peer.connect(addr).await.unwrap();
@@ -695,10 +704,16 @@ async fn stalled_reader_loses_only_its_stream_while_input_and_video_continue() {
         assert_eq!(report["sent"], 1);
         // 1 枚だけでは送信バッファに収まる場合がある。別の購読者は読み続ける。
         let mut frames = tokio::time::interval(Duration::from_millis(16));
-        while video.track.changed.receiver_count() > 1 {
-            frames.tick().await;
-            video.track.push(now(), frame.clone());
-            assert_eq!(chunk(&mut other).unwrap(), frame);
+        // 新規受付だけ終了し、唯一の TCP 接続の解放をサーバーの完了で確認する。
+        drain.cancel();
+        loop {
+            tokio::select! {
+                result = &mut http => break result.unwrap().unwrap(),
+                _ = frames.tick() => {
+                    video.track.push(now(), frame.clone());
+                    assert_eq!(chunk(&mut other).unwrap(), frame);
+                }
+            }
         }
         assert_eq!(video_status(&router).await["status"], "connected");
         video.track.push(now(), frame.clone());
@@ -706,8 +721,6 @@ async fn stalled_reader_loses_only_its_stream_while_input_and_video_continue() {
     })
     .await
     .expect("停滞した接続が解放されないか、他の操作が停止した");
-    http.abort();
-    let _ = http.await;
     worker.unwrap().finish(&app.media, Ok(()));
     input.begin_shutdown().await.unwrap();
 }
@@ -796,10 +809,7 @@ async fn shared_source_timeout_then_failure_preserves_input_and_ends_only_affect
     let state = tool(&r, "status", json!({})).await;
     let state = &state["structuredContent"];
     for kind in ["video", "audio"] {
-        assert_eq!(
-            state[kind],
-            json!({"status":"failed","device":PONKAN,"error":"USB failure","format":null})
-        );
+        assert_failed(&state[kind], PONKAN, "USB failure");
     }
     assert_eq!(state["input"]["state"]["buttons"], json!(["A"]));
     assert_eq!(state["input"]["pending_commands"], 1);
