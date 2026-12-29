@@ -9,7 +9,8 @@ pub(super) fn status_disconnected() -> Value {
         "limits": {"history": 10000, "max_captures": 32, "max_commands": 1024, "max_pending_commands": 16384, "max_wait_us": 30000000},
         "mcp":{"default_max_width":640,"default_max_height":480},
         "recording_errors": {},
-        "version": env!("CARGO_PKG_VERSION"),
+        // 掲載例は固定し、製品の版更新だけでは OpenAPI を変更しない。
+        "version": "1.1.0",
         "video": {"status": "disconnected", "device": null, "error": null, "format": null}
     })
 }
