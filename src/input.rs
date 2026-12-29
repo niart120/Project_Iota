@@ -73,10 +73,10 @@ pub struct TouchSize {
 pub struct Receipt {
     #[serde(serialize_with = "crate::ids::serialize")]
     #[schemars(with = "String", length(min = 1))]
-    /// 操作ごとに発行される不透明な文字列。照会と個別取消に使えるのは dispatch の要求だけ。
+    /// 操作ごとに発行される不透明な文字列。照会と個別取消に使えるのは dispatch で受け付けた要求だけ。
     pub request_id: u64,
     #[schemars(range(min=0,max=i64::MAX))]
-    /// 操作列の開始予定 QPC 時刻（µs）。
+    /// 操作列の開始予定時刻（QPC、マイクロ秒）。
     pub start_us: i64,
 }
 
@@ -92,11 +92,11 @@ enum InputConnection {
 pub struct InputStatus {
     status: InputConnection,
     capabilities: Option<Capabilities>,
-    /// 接続中の実効設定。切断後の input/connect に再利用できる。
+    /// 現在適用されている接続設定。同じ接続先へ再接続するときの引数として再利用できる。
     target: Option<device::InputTarget>,
     state: Option<State>,
     error: Option<String>,
-    /// 全要求の未送信基本命令数。
+    /// 全要求の未送信の基本命令数。
     pending_commands: usize,
 }
 
@@ -146,7 +146,7 @@ pub(crate) enum NeutralReason {
 
 #[derive(Debug, Serialize, Clone, PartialEq, Eq, schemars::JsonSchema)]
 pub struct Reason {
-    /// 終了理由。未知の値でも status と sent から実行結果を判断する。
+    /// 終了理由コード。未知の値でも status と sent から実行結果を判断する。
     #[schemars(with = "String", length(min = 1))]
     pub code: ReasonCode,
     pub detail: String,
@@ -165,18 +165,18 @@ impl Reason {
 pub struct Report {
     #[serde(serialize_with = "crate::ids::serialize")]
     #[schemars(with = "String", length(min = 1))]
-    /// 操作ごとに発行される不透明な文字列。照会と個別取消に使えるのは dispatch の要求だけ。
+    /// 操作ごとに発行される不透明な文字列。照会と個別取消に使えるのは dispatch で受け付けた要求だけ。
     pub request_id: u64,
-    /// 受付時に確定した操作列の開始予定時刻。最初の実送信時刻とは区別する。
+    /// 受付時に確定した操作列の開始予定時刻（QPC、マイクロ秒）。最初の実送信時刻とは区別する。
     #[schemars(range(min=0,max=i64::MAX))]
     pub start_us: i64,
     pub status: Status,
     #[schemars(range(min = 1))]
-    /// 展開後の基本命令数。
+    /// 自動解除を含めた展開後の基本命令数。
     pub total: usize,
-    /// 送信が成功した命令数。
+    /// 送信に成功した基本命令数。
     pub sent: usize,
-    /// 送信成功分の PC 側送信開始時刻を送信順に並べた配列。ゲーム機側の反映時刻は含まない。
+    /// 送信に成功した各命令の PC 側送信開始時刻（QPC、マイクロ秒）を送信順に並べた配列。ゲーム機側の反映時刻は含まない。
     #[schemars(inner(range(min=0,max=i64::MAX)))]
     pub sent_us: Vec<i64>,
     pub reason: Option<Reason>,

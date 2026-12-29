@@ -40,7 +40,7 @@ pub fn service(s: App, max_body_bytes: usize) -> StreamableHttpService<Iota, Loc
     )
 }
 
-#[tool_handler(router = TOOLS, name = "iota", instructions = "最初に status で接続先と押下状態を確認します。observe で画面を見て、短い操作には act_and_observe を使います。機器・入力状態・予約は全クライアントで共有され、通信切断後も残ります。応答がなくても操作を自動再送しないでください。")]
+#[tool_handler(router = TOOLS, name = "iota", instructions = "最初に status で接続先と押下状態を確認する。observe で画面を確認し、短い操作には act_and_observe を使う。機器・押下状態・予約は全クライアントで共有され、通信切断後も残る。応答が返らなくても操作を自動再送しない。")]
 impl ServerHandler for Iota {
     fn supported_protocol_versions(&self) -> std::borrow::Cow<'static, [ProtocolVersion]> {
         // structuredContent を使う。バッチを要求する旧版は提示しない。

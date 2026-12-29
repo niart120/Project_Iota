@@ -32,14 +32,19 @@ pub(super) enum Dpad {
 #[schemars(deny_unknown_fields)]
 pub(crate) struct State {
     #[schemars(with = "BTreeSet<Button>")]
+    /// 現在押下中のボタン名一覧。
     pub(super) buttons: BTreeSet<String>,
+    /// 現在の方向キー状態。
     pub(super) dpad: Dpad,
     #[schemars(with = "[Axis;2]")]
+    /// 左スティック座標 [x, y]。各軸 -100～100 で、右と下が正、[0, 0] が中心。
     pub(super) left: [i8; 2],
     #[schemars(with = "[Axis;2]")]
+    /// 右スティック座標 [x, y]。各軸 -100～100 で、右と下が正、[0, 0] が中心。
     pub(super) right: [i8; 2],
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(with = "Touch")]
+    /// タッチ座標 [x, y]。下画面左上を原点とし X は 0～319、Y は 0～239。[] は非接触。タッチ対応機器のみ出力。
     pub(super) touch: Option<Vec<u16>>,
 }
 impl State {
@@ -90,18 +95,23 @@ enum Touch {
 struct Full {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(default,with="BTreeSet<Button>",transform=no_null_default)]
+    /// 押下状態にするボタン名の配列。省略時は全ボタン解除。
     buttons: Option<Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(default,with="Dpad",transform=no_null_default)]
+    /// 方向キーの状態。省略時は CENTER。
     dpad: Option<Dpad>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(default,with="[Axis;2]",transform=no_null_default)]
+    /// 左スティック座標 [x, y]。各軸 -100～100 で、右と下が正。省略時は [0, 0]。
     left: Option<[i8; 2]>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(default,with="[Axis;2]",transform=no_null_default)]
+    /// 右スティック座標 [x, y]。各軸 -100～100 で、右と下が正。省略時は [0, 0]。
     right: Option<[i8; 2]>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(default,with="Touch",transform=no_null_default)]
+    /// タッチ座標 [x, y]。下画面左上を原点とし X は 0～319、Y は 0～239。[] で離す。省略時は非接触。
     touch: Option<Vec<u16>>,
 }
 #[derive(Deserialize, Serialize, Clone, JsonSchema)]
@@ -115,35 +125,41 @@ struct Full {
 struct Patch {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(default,with="BTreeSet<Button>",transform=no_null_default)]
+    /// 新たに押すボタン名の配列。
     press: Option<Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(default,with="BTreeSet<Button>",transform=no_null_default)]
+    /// 離すボタン名の配列。同じ行の press と重複不可。
     release: Option<Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(default,with="Dpad",transform=no_null_default)]
+    /// 変更する方向キーの状態。
     dpad: Option<Dpad>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(default,with="[Axis;2]",transform=no_null_default)]
+    /// 変更する左スティック座標 [x, y]。各軸 -100～100 で、右と下が正、[0, 0] が中心。
     left: Option<[i8; 2]>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(default,with="[Axis;2]",transform=no_null_default)]
+    /// 変更する右スティック座標 [x, y]。各軸 -100～100 で、右と下が正、[0, 0] が中心。
     right: Option<[i8; 2]>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(default,with="Touch",transform=no_null_default)]
+    /// 変更するタッチ座標 [x, y]。下画面左上を原点とし X は 0～319、Y は 0～239。[] で離す。
     touch: Option<Vec<u16>>,
 }
 #[derive(Deserialize, Serialize, Clone, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct Timing {
-    /// 絶対 QPC 時刻（µs）。使う場合は全行に指定し、offset_us は省く。
+    /// 絶対時刻（QPC、マイクロ秒）。使う場合は全行に指定し、offset_us は省く。
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(default,with="Time",transform=no_null_default)]
     at_us: Option<i64>,
-    /// 開始予定からの経過時間（µs）。相対列で省略すると 0。
+    /// 開始予定時刻からの経過時間（マイクロ秒）。相対時刻指定で省略すると 0。
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(default,with="Time",transform=no_null_default)]
     offset_us: Option<i64>,
-    /// 予定時刻からの保持時間。非中立の指定だけを解除する。
+    /// 予定時刻からの保持時間（マイクロ秒）。ボタン押下や中心以外の方向・スティック・タッチだけを自動解除する。
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(default,with="i64",transform=no_null_default,range(min=1,max=i64::MAX))]
     hold_us: Option<i64>,
@@ -154,7 +170,7 @@ struct Timing {
 struct PatchRow {
     #[serde(flatten)]
     timing: Timing,
-    /// 指定した要素だけを変更する。
+    /// 指定した要素だけを変更する差分指定。
     patch: Patch,
 }
 #[derive(Serialize, Clone, JsonSchema)]
@@ -162,7 +178,7 @@ struct PatchRow {
 struct ReplaceRow {
     #[serde(flatten)]
     timing: Timing,
-    /// 省略した要素は中立に戻す。空オブジェクトで全解除。未実行の予約は残る。
+    /// 全要素を置き換える指定。省略した要素は中立に戻り、空オブジェクト {} で全解除になる。未実行の予約は残る。
     replace: Full,
 }
 // untagged の一致失敗がすべて行単位のエラーになるのを避ける。

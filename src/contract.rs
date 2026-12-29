@@ -25,15 +25,15 @@ use utoipa::{
 **要求と応答**
 
 - POST の本文は `application/json` のオブジェクト（最大 4 MiB）。引数がなくても `{}` を送る。未知の項目、重複キー、明示的な `null` は送らない。
-- 整数は小数点や指数を使わず、ゼロは `0` と書く。時刻と時間は符号付き 64 ビットの整数マイクロ秒。JavaScript では安全な整数の範囲に注意する。
-- 応答の未知の項目は読み飛ばす。再利用できる `State` と `InputTarget` の項目は固定。
+- 整数は小数点・指数・負のゼロ（`-0`）を使わず、0 はそのまま `0` と書く。時刻と時間は符号付き 64 ビットの整数マイクロ秒。JavaScript では安全な整数の範囲に注意する。
+- 応答の未知の項目は読み飛ばす。`State` は `replace` に、`InputTarget` は `/input/connect` にそのまま渡せるため、この 2 型には項目を追加しない。
 - エラーは `application/problem+json` の `code` で判定する。掲載例にないエラーや入力終了理由もあり得る。実行状況が不明な入力を自動再送しない。"#),
     servers((url="http://127.0.0.1:{port}/api/v1", variables(("port"=(default="10740"))))),
     tags(
-        (name="server",description="起動状態と QPC 時計"),
-        (name="input",description="機器の接続と入力予約"),
-        (name="video",description="映像機器、静止画と連続配信"),
-        (name="audio",description="録音機器と PCM 配信")
+        (name="server",description="サーバーの起動状態と QPC 時計"),
+        (name="input",description="入力機器の接続と操作列の予約"),
+        (name="video",description="映像の取得元、静止画取得と連続配信"),
+        (name="audio",description="音声の取得元と PCM 連続配信")
     )
 )]
 struct Api;
@@ -96,6 +96,7 @@ struct Components {
 }
 #[derive(Serialize)]
 struct RequiredHeader {
+    description: &'static str,
     required: bool,
     schema: Ref,
 }
@@ -183,26 +184,31 @@ fn document() -> Document {
     let headers = [
         (
             "Width",
+            "返却する画像の幅（ピクセル）。",
             format!("{}/properties/width", api::schema::<media::Video>()),
         ),
         (
             "Height",
+            "返却する画像の高さ（ピクセル）。",
             format!("{}/properties/height", api::schema::<media::Video>()),
         ),
         (
             "At-Us",
+            "画像の取得時刻（QPC、マイクロ秒）。",
             format!("{}/properties/now_us", api::schema::<operations::Clock>()),
         ),
         (
             "Generation",
+            "取得元の接続世代。",
             format!("{}/properties/generation", api::schema::<media::Video>()),
         ),
     ]
     .into_iter()
-    .map(|(key, path)| {
+    .map(|(key, description, path)| {
         (
             key,
             RequiredHeader {
+                description,
                 required: true,
                 schema: Ref::new(path),
             },

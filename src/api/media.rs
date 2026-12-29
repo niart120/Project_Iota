@@ -37,10 +37,10 @@ pub(super) fn router() -> OpenApiRouter<App> {
 
 /// 映像の取得元を列挙する
 ///
-/// 機器名と接続用の device を返す。warnings があれば候補が一部欠けている場合がある。
+/// 表示名 `name` と接続用識別子 `device` の一覧を返す。`warnings` が空でない場合は、一部の取得方式で列挙に失敗し候補が欠けている可能性がある。
 #[utoipa::path(post, path = "/video/list", tag = "video", operation_id = "video_list",
     request_body(content = ref(schema::<Empty>()), example = json!({})),
-    responses((status = 200, description = "映像の取得元を列挙する。", body = ref(schema::<media::Devices>()),
+    responses((status = 200, description = "検出した映像の取得元一覧と列挙時の警告。", body = ref(schema::<media::Devices>()),
         examples(
             ("mock" = (value = json!(samples::video_list_mock())))
         )), wire::Enumerate)
@@ -51,13 +51,13 @@ async fn video_list(State(s): State<App>, _: Args<Empty>) -> Result<Json<media::
 
 /// 映像の取得を開始する
 ///
-/// list の device で指定する。接続中の切り替えには先に disconnect を呼ぶ。異常終了後の接続は明示的にやり直す。
+/// `/video/list` で得た `device` を指定して取得を開始する。すでに接続済みの場合は先に `/video/disconnect` を呼ぶ。異常終了後は明示的に再接続する。
 #[utoipa::path(post, path = "/video/connect", tag = "video", operation_id = "video_connect",
     request_body(content = ref(schema::<Connect>()),
         examples(
             ("mock" = (value = json!({"device":"mock"})))
         )),
-    responses((status = 200, description = "映像の取得を開始する。", body = ref(schema::<media::Status<media::Video>>()),
+    responses((status = 200, description = "接続後の映像機器の状態。", body = ref(schema::<media::Status<media::Video>>()),
         examples(
             ("mock" = (value = json!(samples::video_connect_mock())))
         )), wire::MediaConnect)
@@ -71,11 +71,11 @@ async fn video_connect(
 
 /// 映像の取得と配信を停止する
 ///
-/// 指定系統のストリームを終了する。同じ Ponkan の別系統が取得中なら機器の接続を維持する。
-/// 成功時は対象世代の切断結果を返す。解放待ちで取得側が失敗を報告した場合は device_error、期限を超えた場合は release_timeout。最新の接続状態は status で確認する。
+/// 映像の取得と連続配信を終了する。同じ Ponkan で音声側が取得中であれば機器の接続を維持する。
+/// 成功時は切断処理を行った世代の未接続状態を返すため、並行して再接続された可能性がある場合は `/video/status` で最新状態を確認する。解放待ちで取得側が失敗した場合は `device_error`、待機期限を超えた場合は `release_timeout` を返す。
 #[utoipa::path(post, path = "/video/disconnect", tag = "video", operation_id = "video_disconnect",
     request_body(content = ref(schema::<Empty>()), example = json!({})),
-    responses((status = 200, description = "映像の取得と配信を停止する。", body = ref(schema::<media::Status<media::Video>>()),
+    responses((status = 200, description = "切断後の映像機器の状態。", body = ref(schema::<media::Status<media::Video>>()),
         examples(
             ("released" = (value = json!(samples::video_disconnect_released())))
         )), wire::Release)
@@ -86,10 +86,10 @@ async fn video_disconnect(State(s): State<App>, _: Args<Empty>) -> Result<Json<m
 
 /// 映像の接続状態を確認する
 ///
-/// status で接続中・利用可能・解放中・異常・未接続を区別する。取得停止中は format が null になり、異常の詳細は error に残る。
+/// `status` で `connecting`（接続処理中）・`connected`（接続済み）・`releasing`（解放中）・`failed`（異常）・`disconnected`（未接続）を区別する。取得停止中は `format` が `null` になり、異常の詳細は `error` に残る。
 #[utoipa::path(post, path = "/video/status", tag = "video", operation_id = "video_status",
     request_body(content = ref(schema::<Empty>()), example = json!({})),
-    responses((status = 200, description = "映像の接続状態を確認する。", body = ref(schema::<media::Status<media::Video>>()),
+    responses((status = 200, description = "現在の映像機器の状態。", body = ref(schema::<media::Status<media::Video>>()),
         examples(
             ("mock" = (value = json!(samples::video_connect_mock())))
         )))
@@ -100,10 +100,10 @@ async fn video_status(State(s): State<App>, _: Args<Empty>) -> Json<media::Statu
 
 /// 映像の形式と接続世代を取得する
 ///
-/// 配信開始前に形式を確認し、generation の値を video/stream のクエリーに渡す。
+/// 連続配信を開始する前に形式を確認し、`generation` の値を `/video/stream` のクエリに渡す。
 #[utoipa::path(post, path = "/video/format", tag = "video", operation_id = "video_format",
     request_body(content = ref(schema::<Empty>()), example = json!({})),
-    responses((status = 200, description = "映像の形式と接続世代を取得する。", body = ref(schema::<media::Video>()),
+    responses((status = 200, description = "現在の映像形式と接続世代。", body = ref(schema::<media::Video>()),
         examples(
             ("mock" = (value = json!(samples::video_format_mock())))
         )), wire::DisconnectedError)
@@ -114,9 +114,9 @@ async fn video_format(State(s): State<App>, _: Args<Empty>) -> Result<Json<media
 
 /// 映像の連続配信を受け取る
 ///
-/// 左上から行順に BGR24 を送る。1 枚は `width × height × 3` バイト。送信中の画像が完了したら、最新の未送信画像を選ぶ。本文中にヘッダーや時刻は付かない。
+/// 左上から行順に BGR24 を送る。1 フレームは `width × height × 3` バイトで、本文中にヘッダーや時刻は付かない。1 枚分の送信が終わるたびに、その時点で最新の未送信フレームを選んで送る。
 ///
-/// 本文は逐次読み取り、HTTP チャンクをまたいで組み立てる。配信終了時は末尾の不完全なデータを捨てる。終了時や `409 format_changed` では接続状態を確認し、`/video/format` で形式と世代を再取得する。
+/// 本文は一括読み込みせず逐次読み取り、HTTP チャンクをまたいで 1 フレーム単位に組み立てる。配信終了時は末尾の不完全なデータを捨てる。終了時や `409 format_changed` では `/video/status` で接続状態を確認し、`/video/format` で形式と接続世代を再取得する。
 #[utoipa::path(
     get,
     path = "/video/stream",
@@ -134,10 +134,10 @@ async fn video_stream(
 
 /// 音声の取得元を列挙する
 ///
-/// 機器名と接続用の device を返す。warnings があれば候補が一部欠けている場合がある。
+/// 表示名 `name` と接続用識別子 `device` の一覧を返す。`warnings` が空でない場合は、一部の取得方式で列挙に失敗し候補が欠けている可能性がある。
 #[utoipa::path(post, path = "/audio/list", tag = "audio", operation_id = "audio_list",
     request_body(content = ref(schema::<Empty>()), example = json!({})),
-    responses((status = 200, description = "音声の取得元を列挙する。", body = ref(schema::<media::Devices>()),
+    responses((status = 200, description = "検出した音声の取得元一覧と列挙時の警告。", body = ref(schema::<media::Devices>()),
         examples(
             ("mock" = (value = json!(samples::video_list_mock())))
         )), wire::Enumerate)
@@ -148,13 +148,13 @@ async fn audio_list(State(s): State<App>, _: Args<Empty>) -> Result<Json<media::
 
 /// 音声の取得を開始する
 ///
-/// list の device で指定する。接続中の切り替えには先に disconnect を呼ぶ。異常終了後の接続は明示的にやり直す。
+/// `/audio/list` で得た `device` を指定して取得を開始する。すでに接続済みの場合は先に `/audio/disconnect` を呼ぶ。異常終了後は明示的に再接続する。
 #[utoipa::path(post, path = "/audio/connect", tag = "audio", operation_id = "audio_connect",
     request_body(content = ref(schema::<Connect>()),
         examples(
             ("mock" = (value = json!({"device":"mock"})))
         )),
-    responses((status = 200, description = "音声の取得を開始する。", body = ref(schema::<media::Status<media::Audio>>()),
+    responses((status = 200, description = "接続後の音声機器の状態。", body = ref(schema::<media::Status<media::Audio>>()),
         examples(
             ("mock" = (value = json!(samples::audio_connect_mock())))
         )), wire::MediaConnect)
@@ -168,11 +168,11 @@ async fn audio_connect(
 
 /// 音声の取得と配信を停止する
 ///
-/// 指定系統のストリームを終了する。同じ Ponkan の別系統が取得中なら機器の接続を維持する。
-/// 成功時は対象世代の切断結果を返す。解放待ちで取得側が失敗を報告した場合は device_error、期限を超えた場合は release_timeout。最新の接続状態は status で確認する。
+/// 音声の取得と連続配信を終了する。同じ Ponkan で映像側が取得中であれば機器の接続を維持する。
+/// 成功時は切断処理を行った世代の未接続状態を返すため、並行して再接続された可能性がある場合は `/audio/status` で最新状態を確認する。解放待ちで取得側が失敗した場合は `device_error`、待機期限を超えた場合は `release_timeout` を返す。
 #[utoipa::path(post, path = "/audio/disconnect", tag = "audio", operation_id = "audio_disconnect",
     request_body(content = ref(schema::<Empty>()), example = json!({})),
-    responses((status = 200, description = "音声の取得と配信を停止する。", body = ref(schema::<media::Status<media::Audio>>()),
+    responses((status = 200, description = "切断後の音声機器の状態。", body = ref(schema::<media::Status<media::Audio>>()),
         examples(
             ("released" = (value = json!(samples::video_disconnect_released())))
         )), wire::Release)
@@ -183,10 +183,10 @@ async fn audio_disconnect(State(s): State<App>, _: Args<Empty>) -> Result<Json<m
 
 /// 音声の接続状態を確認する
 ///
-/// status で接続中・利用可能・解放中・異常・未接続を区別する。取得停止中は format が null になり、異常の詳細は error に残る。
+/// `status` で `connecting`（接続処理中）・`connected`（接続済み）・`releasing`（解放中）・`failed`（異常）・`disconnected`（未接続）を区別する。取得停止中は `format` が `null` になり、異常の詳細は `error` に残る。
 #[utoipa::path(post, path = "/audio/status", tag = "audio", operation_id = "audio_status",
     request_body(content = ref(schema::<Empty>()), example = json!({})),
-    responses((status = 200, description = "音声の接続状態を確認する。", body = ref(schema::<media::Status<media::Audio>>()),
+    responses((status = 200, description = "現在の音声機器の状態。", body = ref(schema::<media::Status<media::Audio>>()),
         examples(
             ("mock" = (value = json!(samples::audio_connect_mock())))
         )))
@@ -197,10 +197,10 @@ async fn audio_status(State(s): State<App>, _: Args<Empty>) -> Json<media::Statu
 
 /// 音声の形式と接続世代を取得する
 ///
-/// 配信開始前に形式を確認し、generation の値を audio/stream のクエリーに渡す。
+/// 連続配信を開始する前に形式を確認し、`generation` の値を `/audio/stream` のクエリに渡す。
 #[utoipa::path(post, path = "/audio/format", tag = "audio", operation_id = "audio_format",
     request_body(content = ref(schema::<Empty>()), example = json!({})),
-    responses((status = 200, description = "音声の形式と接続世代を取得する。", body = ref(schema::<media::Audio>()),
+    responses((status = 200, description = "現在の音声形式と接続世代。", body = ref(schema::<media::Audio>()),
         examples(
             ("mock" = (value = json!(samples::audio_format_mock())))
         )), wire::DisconnectedError)
@@ -211,9 +211,9 @@ async fn audio_format(State(s): State<App>, _: Args<Empty>) -> Result<Json<media
 
 /// 音声の連続配信を受け取る
 ///
-/// PCM をチャンネル交互に送る。`s16le` では 1 サンプル組が `2 × channels` バイト。未送信分が保持時間を超えると古いデータを破棄する。本文中にヘッダーや時刻は付かない。
+/// PCM をチャンネル交互に送る。`s16le` では全チャンネル 1 サンプル分（1 サンプル組）が `2 × channels` バイトになる。未送信分が保持時間を超えると古いデータから破棄する。本文中にヘッダーや時刻は付かない。
 ///
-/// 本文は逐次読み取り、HTTP チャンクをまたいで組み立てる。配信終了時は末尾の不完全なデータを捨てる。終了時や `409 format_changed` では接続状態を確認し、`/audio/format` で形式と世代を再取得する。
+/// 本文は一括読み込みせず逐次読み取り、HTTP チャンクをまたいでサンプル組単位に組み立てる。配信終了時は末尾の不完全なデータを捨てる。終了時や `409 format_changed` では `/audio/status` で接続状態を確認し、`/audio/format` で形式と接続世代を再取得する。
 #[utoipa::path(
     get,
     path = "/audio/stream",
@@ -256,17 +256,17 @@ fn stream(
 #[derive(utoipa::IntoParams)]
 #[into_params(parameter_in = Query)]
 struct Generation {
-    /// format で得た値を URL エンコードして指定する。省略時は接続時点の世代。
+    /// `/video/format` または `/audio/format` で得た接続世代を URL エンコードして指定する。省略時は接続時点の世代を使う。
     #[param(min_length = 1)]
     generation: Option<String>,
 }
 /// 最新の静止画を取得する
 ///
-/// `{}` で最新の PNG を取得する。`wait_us` だけを正値にすると要求時刻より後の画像を待つ。`after_us` を指定すると、その値を厳密に超える取得時刻の画像を待つ。この場合の待機時間は省略時 `limits.max_wait_us`。いずれも `wait_us: 0` なら即時判定する。
+/// `{}` を送ると最新の静止画を PNG で返す。`after_us` を省略して `wait_us` に 1 以上を指定すると、要求時刻より後に取得した画像を待つ。`after_us` を指定すると、取得時刻がその値を厳密に超える画像を待つ。このとき `wait_us` を省略すると上限 `limits.max_wait_us` まで待つ。いずれの場合も `wait_us: 0` は待たずに即時判定する。
 ///
-/// 入力後の例では `sent_us` の最後の値を `after_us` に渡す。PC 側の送信開始より後に取得した画像でも、ゲームへの反映は保証されない。待機切れなら入力を再送せず、観測をやり直す。
+/// 入力後の例では `sent_us` の最後の値を `after_us` に渡している。PC 側の送信開始より後に取得した画像でも、ゲーム画面への反映は保証されない。待機時間内に取得できなくても入力は再送せず、観測だけをやり直す。
 ///
-/// 指定寸法内に縦横比を保って縮小する。`raw` は行末の余白がない BGR24。実寸・取得時刻・接続世代は応答の `X-Iota-*` ヘッダーで確認する。
+/// 指定した最大寸法内に収まるよう縦横比を保って縮小し、拡大は行わない。`raw` は行末余白のない BGR24 を返す。実際の寸法・取得時刻・接続世代は応答の `X-Iota-*` ヘッダーで確認する。
 #[utoipa::path(post, path = "/video/observe", tag = "video", operation_id = "video_observe",
     request_body(content = ref(schema::<FrameRequest>()),
         examples(

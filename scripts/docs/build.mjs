@@ -13,7 +13,12 @@ const display = JSON.parse(readFileSync(source, "utf8"), (key, value, context) =
     return context.source;
   }
   if (value?.type === "integer" && typeof value.maximum === "string") {
-    value.description = [value.description, "上限は `" + value.maximum + "`。"].filter(Boolean).join(" ");
+    const limit = "上限は `" + value.maximum + "`。";
+    value.description = value.description
+      ? value.description.endsWith("。")
+        ? value.description + limit
+        : value.description + " " + limit
+      : limit;
     delete value.maximum;
   }
   return value;

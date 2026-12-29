@@ -32,7 +32,7 @@ pub struct Empty {}
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct InputGuard {
-    /// status の instance_id と一致する起動でだけ実行する。省略時は照合しない。
+    /// status の instance_id と一致する起動でのみ実行する。省略時は照合しない。
     #[schemars(default,with="String",length(min=1),transform=no_null_default)]
     instance_id: Option<String>,
 }
@@ -41,7 +41,7 @@ pub struct InputGuard {
 #[schemars(rename = "Device")]
 pub struct Connect {
     #[schemars(length(min = 1))]
-    /// list の device をそのまま指定する。
+    /// 機器一覧の取得結果に含まれる device 識別子をそのまま指定する。
     pub device: String,
 }
 #[derive(Deserialize, JsonSchema)]
@@ -61,7 +61,7 @@ pub struct InputConnect {
 #[allow(dead_code)]
 // 一部の検証器で $ が末尾の改行の直前にも一致するため、文字種も検査する。
 #[schemars(extend("not"={"pattern":"[^A-Z0-9]"}))]
-/// COM1～COM65535。先頭ゼロなし。
+/// COM1～COM65535 のポート名。先頭ゼロは不可。
 pub(crate) struct PortName(
     #[schemars(regex(
         pattern = r"^COM([1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5])$"
@@ -115,24 +115,24 @@ impl InputConnect {
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Cancel {
-    /// status の instance_id と一致する起動でだけ実行する。省略時は照合しない。
+    /// status の instance_id と一致する起動でのみ実行する。省略時は照合しない。
     #[schemars(default,with="String",length(min=1),transform=no_null_default)]
     instance_id: Option<String>,
     #[schemars(length(min = 1))]
-    /// dispatch が返した request_id をそのまま渡す。再起動後は無効。
+    /// dispatch が返した request_id をそのまま渡す。サーバー再起動後は無効になる。
     pub request_id: String,
 }
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Poll {
-    /// status の instance_id と一致する起動でだけ実行する。省略時は照合しない。
+    /// status の instance_id と一致する起動でのみ実行する。省略時は照合しない。
     #[schemars(default,with="String",length(min=1),transform=no_null_default)]
     pub instance_id: Option<String>,
     #[schemars(length(min = 1))]
-    /// dispatch が返した request_id をそのまま渡す。再起動後は無効。
+    /// dispatch が返した request_id をそのまま渡す。サーバー再起動後は無効になる。
     pub request_id: String,
     #[schemars(with="i64",default,extend("default"=0),range(min=0,max=i64::MAX))]
-    /// 最大待機時間（µs）。status の limits.max_wait_us 以下。0 は即時判定。
+    /// 最大待機時間（マイクロ秒）。上限は status の limits.max_wait_us。省略時または 0 は待たずに現在の状態を返す。
     pub wait_us: Option<i64>,
 }
 #[derive(JsonSchema)]
@@ -143,16 +143,16 @@ pub(crate) struct Dimension(#[schemars(range(min=1,max=u32::MAX))] u32);
 #[serde(deny_unknown_fields)]
 pub struct Observe {
     #[schemars(with="Dimension",default,transform=crate::operations::no_null_default)]
-    /// この観測だけの上限ピクセル数。縦横比を保ち、拡大しない。
+    /// この観測の上限幅（ピクセル）。縦横比を保って縮小し、拡大しない。省略時は原寸のまま返す。
     pub max_width: Option<u32>,
     #[schemars(with="Dimension",default,transform=crate::operations::no_null_default)]
-    /// この観測だけの上限ピクセル数。縦横比を保ち、拡大しない。
+    /// この観測の上限高さ（ピクセル）。縦横比を保って縮小し、拡大しない。省略時は原寸のまま返す。
     pub max_height: Option<u32>,
     #[schemars(with="i64",default,transform=crate::operations::no_null_default,range(min=0,max=i64::MAX))]
-    /// この QPC 時刻（µs）を厳密に超えた画像を待つ。
+    /// 取得時刻がこの QPC 時刻（マイクロ秒）を厳密に超える画像を待つ。
     pub after_us: Option<i64>,
     #[schemars(with="i64",default,transform=crate::operations::no_null_default,range(min=0,max=i64::MAX))]
-    /// 最大待機時間（µs）。status の limits.max_wait_us 以下。0 は即時判定。単独の正値では要求時刻より後の画像を待つ。
+    /// 最大待機時間（マイクロ秒）。上限は limits.max_wait_us。0 は待たずに判定する。after_us を省略して 1 以上を指定すると要求時刻より後の画像を待つ。after_us 指定時に省略すると limits.max_wait_us を使う。
     pub wait_us: Option<i64>,
 }
 impl Observe {
@@ -177,8 +177,10 @@ impl Observe {
 #[derive(Serialize, schemars::JsonSchema)]
 pub struct Clock {
     #[schemars(extend("const" = "QPC"))]
+    /// 時計の種類。Windows では常に QPC。
     clock: &'static str,
     #[schemars(range(min=0,max=i64::MAX))]
+    /// この PC の単調増加時計（QPC）の現在値（マイクロ秒）。
     now_us: i64,
 }
 pub fn clock() -> Clock {
@@ -190,21 +192,28 @@ pub fn clock() -> Clock {
 #[derive(Serialize, schemars::JsonSchema)]
 struct Limits {
     #[schemars(range(min = 1))]
+    /// 1 回の要求で指定できる展開後の基本命令数の上限。
     max_commands: usize,
     #[schemars(range(min = 1))]
+    /// サーバー全体で保持できる未送信の基本命令数の上限。
     max_pending_commands: usize,
     #[schemars(range(min=0,max=i64::MAX))]
+    /// 静止画観測および非同期結果照会の待機上限（マイクロ秒）。
     max_wait_us: i64,
     #[schemars(range(min = 1))]
+    /// MCP 同期操作での最終画像を含む撮影枠数の上限。
     max_captures: usize,
     #[schemars(range(min = 1))]
+    /// 完了した非同期要求の結果を保持する件数。
     history: usize,
 }
 #[derive(Serialize, schemars::JsonSchema)]
 struct McpDefaults {
     #[schemars(range(min = 1,max=u32::MAX))]
+    /// MCP 画像取得で max_width を省略したときに適用する上限幅（ピクセル）。
     default_max_width: u32,
     #[schemars(range(min = 1,max=u32::MAX))]
+    /// MCP 画像取得で max_height を省略したときに適用する上限高さ（ピクセル）。
     default_max_height: u32,
 }
 #[derive(Serialize, schemars::JsonSchema)]
@@ -212,7 +221,7 @@ pub struct Status {
     #[schemars(length(min = 1))]
     version: &'static str,
     #[schemars(length(min = 1))]
-    /// 起動ごとに変わるサーバー識別子。
+    /// サーバー起動ごとに変わる起動 ID。
     instance_id: &'static str,
     input: input::InputStatus,
     #[schemars(with = "media::Status<media::Video>")]
@@ -220,9 +229,9 @@ pub struct Status {
     #[schemars(with = "media::Status<media::Audio>")]
     audio: media::Status,
     limits: Limits,
-    /// MCP で寸法を省略した辺にだけ適用する既定値。個別の要求で上書き可能。
+    /// MCP 画像取得で寸法を省略した辺に適用する既定上限。個別の要求で上書きできる。
     mcp: McpDefaults,
-    /// 記録を停止した出力先ごとのエラー。復旧には再起動が必要。
+    /// 保存を停止したログ出力先ごとの原因。復旧にはサーバーの再起動が必要。
     recording_errors: crate::log::Errors,
 }
 #[derive(Serialize, schemars::JsonSchema)]

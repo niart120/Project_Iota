@@ -62,7 +62,7 @@ pub struct Device {
 #[derive(Clone, Debug, Serialize, schemars::JsonSchema, Default)]
 pub struct Devices {
     pub devices: Vec<Device>,
-    /// 取得元の一部を列挙できなかった場合の診断。空配列なら警告なし。
+    /// 一部の取得方式で列挙に失敗した場合の警告一覧。空配列なら警告なし。
     pub warnings: Vec<String>,
 }
 
@@ -89,9 +89,9 @@ enum MediaStatus {
 #[schemars(rename = "{F}Status")]
 pub struct Status<F = StreamFormat> {
     device: Option<String>,
-    /// connected のときだけ format がある。connecting と releasing では処理完了を待つ。
+    /// 機器の接続状態。connected のときだけ format が入る。connecting と releasing では完了を待つ。
     status: MediaStatus,
-    /// 解放中も異常を保持する。failed では原因を確認してから明示的に再接続する。
+    /// 直近の異常内容。解放中も保持する。failed の場合は原因を確認してから明示的に再接続する。
     error: Option<String>,
     format: Option<F>,
 }
@@ -124,7 +124,7 @@ pub struct Video {
     #[schemars(range(min = 1,max=u32::MAX))]
     height: u32,
     #[schemars(extend("exclusiveMinimum" = 0))]
-    /// 公称 FPS。一定周期の送信は保証しない。
+    /// 公称フレームレート（FPS）。一定周期での送信は保証しない。
     fps: f64,
     pixel_format: PixelFormat,
 }
