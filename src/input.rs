@@ -29,6 +29,9 @@ use tokio::sync::{oneshot, watch};
 fn invalid(detail: impl ToString) -> Error {
     Error::new(crate::Code::InvalidArgument, detail)
 }
+pub(crate) fn report_error(log: &Log, cause: impl std::fmt::Display) -> Error {
+    Error::internal(log, "入力の実行結果を取得できませんでした", cause)
+}
 fn closed() -> Error {
     Error::new(crate::Code::Internal, "入力処理が終了しています")
 }

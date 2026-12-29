@@ -209,7 +209,9 @@ async fn connect(s: &Server) {
         .await;
 }
 
-fn server(c: Config, log: Arc<Log>) -> (App, input::InputWorker) {
+fn server(mut c: Config, log: Arc<Log>) -> (App, input::InputWorker) {
+    // 解析・展開・状態照会で、予約が空のときに受理できる上限を共有する。
+    c.max_commands = c.max_commands.min(c.max_pending);
     let (input, worker) =
         input::Input::start(c.max_commands, c.max_pending, c.history, log.clone());
     let app = Arc::new(Server {

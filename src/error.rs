@@ -122,6 +122,15 @@ pub(crate) struct Problem<'a> {
     pointer: Option<&'a str>,
 }
 impl Error {
+    pub(crate) fn internal(
+        log: &crate::Log,
+        detail: &'static str,
+        cause: impl std::fmt::Display,
+    ) -> Self {
+        log.error(format_args!("{detail}: {cause}"));
+        Self::new(Code::Internal, detail)
+    }
+
     pub fn shutting_down() -> Self {
         Self::new(Code::ShuttingDown, "サーバーの終了処理を開始しました")
     }

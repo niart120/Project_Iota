@@ -87,13 +87,12 @@ impl Frame {
         }
     }
 
-    pub fn encode(self, format: ImageFormat) -> Result<Image> {
+    pub fn encode(self, format: ImageFormat) -> std::io::Result<Image> {
         match format {
             ImageFormat::Raw => Ok(Image::Raw(self)),
             ImageFormat::Png => {
                 let mut data = Vec::new();
-                self.write_png(&mut data, png::Compression::Fast)
-                    .map_err(|e| Error::new(crate::Code::Internal, e))?;
+                self.write_png(&mut data, png::Compression::Fast)?;
                 Ok(Image::Png(data.into()))
             }
         }

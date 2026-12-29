@@ -9,6 +9,7 @@ pub(crate) struct Listing<T>(Option<watch::Receiver<Option<T>>>);
 pub(crate) async fn wait<T: Clone>(
     mut rx: watch::Receiver<Option<T>>,
     timeout_us: i64,
+    log: &crate::Log,
 ) -> Result<T> {
     let ready = tokio::time::timeout(
         std::time::Duration::from_micros(timeout_us as u64),
@@ -21,7 +22,7 @@ pub(crate) async fn wait<T: Clone>(
             "機器の列挙がタイムアウトしました",
         )
     })?
-    .map_err(|e| Error::new(crate::Code::Internal, e))?;
+    .map_err(|e| Error::internal(log, "機器の列挙結果を取得できませんでした", e))?;
     Ok(ready.as_ref().unwrap().clone())
 }
 
@@ -40,7 +41,7 @@ impl<T: Send + Sync + 'static> Listing<T> {
     pub fn subscribe(
         &mut self,
         run: impl FnOnce() -> T + Send + 'static,
-    ) -> Result<watch::Receiver<Option<T>>> {
+    ) -> std::io::Result<watch::Receiver<Option<T>>> {
         if let Some(rx) = &self.0
             && !rx.is_closed()
         {
@@ -51,8 +52,7 @@ impl<T: Send + Sync + 'static> Listing<T> {
             .name("device-list".into())
             .spawn(move || {
                 tx.send_replace(Some(run()));
-            })
-            .map_err(|e| Error::new(crate::Code::Internal, e))?;
+            })?;
         self.0 = Some(rx.clone());
         Ok(rx)
     }

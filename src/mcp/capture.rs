@@ -41,7 +41,7 @@ async fn scheduled(
     for &offset in &offsets {
         if done.is_none() {
             // 受付時に加算を検査した最終命令よりも、途中枠はすべて早い。
-            done = wait_for_slot(&mut rx, receipt.start_us + offset).await?;
+            done = wait_for_slot(&s.log, &mut rx, receipt.start_us + offset).await?;
         }
         if matches!(&done, Some(v) if v.status != input::Status::Completed) {
             break;
@@ -52,13 +52,14 @@ async fn scheduled(
     }
     let result = match done {
         Some(r) => r,
-        None => rx.await.map_err(|e| Error::new(Code::Internal, e))?,
+        None => rx.await.map_err(|e| input::report_error(&s.log, e))?,
     };
     Ok(finish_action(s, result, dims, offsets, pending).await)
 }
 
 // None のときだけ、入力の終了を待たずにこの枠の撮影へ進む。
 async fn wait_for_slot(
+    log: &crate::Log,
     rx: &mut oneshot::Receiver<input::Report>,
     due: i64,
 ) -> Result<Option<input::Report>> {
@@ -69,12 +70,12 @@ async fn wait_for_slot(
             return match rx.try_recv() {
                 Ok(report) => Ok(Some(report)),
                 Err(oneshot::error::TryRecvError::Empty) => Ok(None),
-                Err(e) => Err(Error::new(Code::Internal, e)),
+                Err(e) => Err(input::report_error(log, e)),
             };
         }
         let wait = Duration::from_micros(left.min(60_000_000) as u64);
         if let Ok(result) = tokio::time::timeout(wait, &mut *rx).await {
-            return result.map(Some).map_err(|e| Error::new(Code::Internal, e));
+            return result.map(Some).map_err(|e| input::report_error(log, e));
         }
     }
 }

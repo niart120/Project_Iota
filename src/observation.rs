@@ -88,8 +88,8 @@ impl Observation {
             frame.encode(format).map(|image| (image, width, height))
         })
         .await
-        .map_err(|e| Error::new(crate::Code::Internal, e))
-        .and_then(|r| r)
+        .map_err(|e| Error::internal(&log, "画像の変換処理で内部エラーが発生しました", e))
+        .and_then(|r| r.map_err(|e| Error::internal(&log, "PNG への変換に失敗しました", e)))
         .inspect_err(|e| meta.failed(&log, e))?;
         let meta = Metadata {
             generation: ids::generation(generation),
@@ -103,4 +103,42 @@ impl Observation {
         log.picture(&meta, &image);
         Ok((image, meta))
     }
+}
+
+#[tokio::test]
+async fn png_failure_keeps_encoder_details_in_diagnostics() {
+    let root = tempfile::tempdir().unwrap();
+    let mut settings = Config::default().log;
+    settings.path = root.path().to_owned();
+    let (log, writer) = Log::start(settings);
+    let frame = Frame {
+        width: 1,
+        height: 1,
+        at_us: 0,
+        bgr: Default::default(),
+    };
+    let cause = frame
+        .clone()
+        .write_png(Vec::new(), png::Compression::Fast)
+        .unwrap_err()
+        .to_string();
+    let observation = Observation {
+        generation: 1,
+        frame,
+        log,
+        w: None,
+        h: None,
+        meta: Attempt {
+            observation_id: 1,
+            request_id: None,
+            requested_us: 0,
+        },
+    };
+    let error = observation.render(ImageFormat::Png).await.err().unwrap();
+    assert_eq!(error.code, Code::Internal);
+    assert!(!error.problem()["detail"].as_str().unwrap().contains(&cause));
+    log::finish(writer).await.unwrap();
+    let diagnostics =
+        std::fs::read_to_string(crate::tests::run_dir(&root).join("diagnostics.jsonl")).unwrap();
+    assert!(diagnostics.contains(&cause));
 }

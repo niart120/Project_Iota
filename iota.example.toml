@@ -18,7 +18,7 @@ mock_height = 1080
 mock_fps = 60
 
 # 入力予約と結果履歴の上限（命令数は hold_us による自動解除を含みます）
-max_commands = 1024   # 1 回の要求で指定できる展開後の基本命令数
+max_commands = 1024   # 1 回の要求で指定できる展開後の基本命令数（max_commands と max_pending の小さい方を適用）
 max_pending = 16384   # サーバー全体で保持できる未送信の基本命令数
 history = 10000       # 完了した非同期要求の結果を保持する件数
 
