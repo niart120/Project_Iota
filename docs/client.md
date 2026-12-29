@@ -119,6 +119,7 @@ node press.mts
 
 ```python
 import json
+from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 def post(path, **args):
@@ -141,6 +142,7 @@ raw, acquired = post("video/observe", format="raw", after_us=0)
 button = "A" if raw[-1] < 128 else "B"
 due = max(acquired, post("clock")["now_us"]) + 200_000
 
+should_stop = True
 try:
     accepted = post(
         "input/dispatch",
@@ -155,8 +157,15 @@ try:
         print(result["sent_us"], captured, len(png))
     else:
         print(result)
+except HTTPError as error:
+    if error.code != 409:
+        raise
+    problem = json.load(error)
+    should_stop = problem["code"] != "instance_mismatch"
+    raise RuntimeError(problem) from error
 finally:
-    post("input/stop", instance_id=instance)
+    if should_stop:
+        post("input/stop", instance_id=instance)
 ```
 
 ### 時計と静止画待機
