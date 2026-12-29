@@ -302,14 +302,18 @@ impl Media {
     ) -> Result<watch::Receiver<Option<Devices>>> {
         // OS の列挙が戻らなくてもログの送信元を残さない。警告は列挙ごとに一度。
         let log = Arc::downgrade(&self.log);
-        self.slots.lock().unwrap().listings[kind as usize].subscribe(move || {
-            let devices = enumerate();
-            if let Some(log) = log.upgrade() {
-                for warning in &devices.warnings {
-                    log.warn(format_args!("media list: {warning}"));
+        let subscription =
+            self.slots.lock().unwrap().listings[kind as usize].subscribe(move || {
+                let devices = enumerate();
+                if let Some(log) = log.upgrade() {
+                    for warning in &devices.warnings {
+                        log.warn(format_args!("media list: {warning}"));
+                    }
                 }
-            }
-            devices
+                devices
+            });
+        subscription.map_err(|e| {
+            Error::internal(&self.log, "映像・音声機器の列挙を開始できませんでした", e)
         })
     }
 
@@ -323,7 +327,7 @@ impl Media {
             devices.append("ponkan", ponkan::list());
             devices
         })?;
-        let mut result = crate::listing::wait(rx, self.timeout_us).await?;
+        let mut result = crate::listing::wait(rx, self.timeout_us, &self.log).await?;
         if let Some(other) = self.session(kind.other())
             && !other.track.closed()
             && ponkan::valid_device(&other.source.device)
@@ -436,7 +440,8 @@ impl Media {
             return Err(Error::new(
                 crate::Code::InvalidArgument,
                 "機器一覧から取得した device を指定してください",
-            ));
+            )
+            .at("/device"));
         }
         let [session] = self.start([kind], &device);
         Self::ready(session).await

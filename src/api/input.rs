@@ -1,7 +1,7 @@
 use super::extract::{Args, Sequence};
 use super::{samples, schema, wire};
 use crate::{
-    App, Code, Error, Result, ids, input,
+    App, Result, ids, input,
     operations::{Cancel, Empty, InputConnect, InputGuard, Poll, Ports},
 };
 use axum::{Json, extract::State};
@@ -231,5 +231,5 @@ async fn act(
     let (_, rx) = s.input.submit(a).await?;
     rx.await
         .map(reply)
-        .map_err(|e| Error::new(Code::Internal, e))
+        .map_err(|e| input::report_error(&s.log, e))
 }

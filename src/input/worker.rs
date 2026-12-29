@@ -69,8 +69,7 @@ impl Input {
             })
             .expect("input thread");
         let input = Self {
-            // 予約が空でも収まらない列はスレッドに渡す前に拒否する。
-            max_commands: max_commands.min(max_pending),
+            max_commands,
             tx,
             control: control.clone(),
             listing: Default::default(),
@@ -161,9 +160,11 @@ impl Input {
         .await
     }
 
-    pub async fn list(&self, timeout_us: i64) -> Result<Vec<Port>> {
-        let rx = self.listing.lock().unwrap().subscribe(device::list)?;
-        crate::listing::wait(rx, timeout_us).await?
+    pub async fn list(&self, timeout_us: i64, log: &Log) -> Result<Vec<Port>> {
+        let subscription = self.listing.lock().unwrap().subscribe(device::list);
+        let rx = subscription
+            .map_err(|e| Error::internal(log, "入力機器の列挙を開始できませんでした", e))?;
+        crate::listing::wait(rx, timeout_us, log).await?
     }
 
     pub async fn status(&self) -> Result<InputStatus> {
@@ -227,8 +228,11 @@ fn run(
 
         // 1 回の起床通知に複数の要求がまとまるので、空を確認した周だけ待つ。
         if idle && let Err(e) = control.wake.wait_until(deadline) {
-            scheduler.log.error(format_args!("input wait: {e}"));
-            break Err(Error::new(crate::Code::Internal, e));
+            break Err(Error::internal(
+                &scheduler.log,
+                "入力処理の待機に失敗しました",
+                e,
+            ));
         }
     };
     let result = scheduler.stop(&Reason::new(
@@ -262,7 +266,7 @@ async fn dropping_mcp_list_releases_only_its_waiter() {
     assert!(request.await.unwrap_err().is_cancelled());
     wait_for_readers(1).await;
     tx.send(Some(Ok(vec![]))).unwrap();
-    assert!(app.input.list(100_000).await.unwrap().is_empty());
+    assert!(app.input.list(100_000, &app.log).await.unwrap().is_empty());
     worker.begin_shutdown().await.unwrap();
 }
 

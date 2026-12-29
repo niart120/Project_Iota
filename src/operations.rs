@@ -192,7 +192,7 @@ pub fn clock() -> Clock {
 #[derive(Serialize, schemars::JsonSchema)]
 struct Limits {
     #[schemars(range(min = 1))]
-    /// 1 回の要求で指定できる展開後の基本命令数の上限。
+    /// 1 回の要求で指定できる展開後の基本命令数の上限。設定の max_commands と max_pending の小さい方。
     max_commands: usize,
     #[schemars(range(min = 1))]
     /// サーバー全体で保持できる未送信の基本命令数の上限。
@@ -308,7 +308,7 @@ impl Server {
     pub async fn ports(&self) -> Result<Ports> {
         let devices = self
             .closing
-            .run_until_cancelled(self.input.list(self.c.timeout_us))
+            .run_until_cancelled(self.input.list(self.c.timeout_us, &self.log))
             .await
             .ok_or_else(Error::shutting_down)??;
         Ok(Ports {

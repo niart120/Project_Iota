@@ -3213,7 +3213,7 @@
               "type": "integer"
             },
             "max_commands": {
-              "description": "1 回の要求で指定できる展開後の基本命令数の上限。",
+              "description": "1 回の要求で指定できる展開後の基本命令数の上限。設定の max_commands と max_pending の小さい方。",
               "format": "uint",
               "minimum": 1,
               "type": "integer"

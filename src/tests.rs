@@ -775,11 +775,41 @@ async fn configured_wait_limit_applies_to_poll_and_observe_but_not_act() {
 }
 
 #[tokio::test]
+async fn invalid_media_device_points_to_the_same_field_on_both_transports() {
+    let (_, r, worker) = fixture();
+    for kind in ["video", "audio"] {
+        let http = request(
+            &r,
+            "POST",
+            &format!("/api/v1/{kind}/connect"),
+            r#"{"device":"invalid"}"#,
+            400,
+        )
+        .await;
+        let mcp = tool(
+            &r,
+            "connect_device",
+            json!({"kind":kind,"device":"invalid"}),
+        )
+        .await;
+        assert_eq!(mcp_problem(&mcp), http);
+        assert_eq!(http["code"], "invalid_argument");
+        assert_eq!(http["pointer"], "/device");
+    }
+    worker.begin_shutdown().await.unwrap();
+}
+
+#[tokio::test]
 async fn dispatch_distinguishes_configuration_limits_from_temporary_capacity() {
     let (s, r, worker) = fixture_with(|c| c.max_pending = 1);
     s.input.connect(input::Target::Mock).await.unwrap();
     let held = json!({"commands":[{"patch":{"press":["A"]},"hold_us":100}]});
-    let rows = json!({"commands":vec![json!({"replace":{}}); s.c.max_commands + 1]});
+    let status = request(&r, "POST", "/api/v1/status", "{}", 200).await;
+    let mcp = tool(&r, "status", json!({})).await;
+    assert_eq!(status["limits"], mcp["structuredContent"]["limits"]);
+    assert_eq!(status["limits"]["max_commands"], 1);
+    // 行数だけで上限超過と判定できる場合は、各行を解析しない。
+    let rows = json!({"commands":[{"replace":{}},{"patch":{"left":[101,0]}}]});
     for args in [held, rows] {
         let http = dispatch_raw(&r, false, &args.to_string(), 400).await;
         assert_eq!(http["code"], "command_limit_exceeded");

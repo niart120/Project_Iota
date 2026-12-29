@@ -21,7 +21,7 @@ HTTP API と MCP クライアントを実装する際の共通ルール、接続
 |---|---|
 | `instance_id` | サーバー起動ごとに変わる起動 ID です。前回から変わっていれば、以前の `request_id`・`generation`・形式情報を破棄します |
 | `input` / `video` / `audio` | 各系統の接続状態です。入力には対応機能（`capabilities`）と現在の押下状態（`state`）が、映像・音声には配信形式（`format`）が入ります |
-| `limits` | `max_commands` と `max_pending_commands` は自動解除を含む基本命令数の上限、`history` は非同期完了履歴の保持件数、`max_wait_us` は照会・観測の待機上限、`max_captures` は最終画像を含む撮影枠数の上限です |
+| `limits` | `max_commands` は 1 要求の展開後の基本命令数の上限（設定の `max_commands` と `max_pending` の小さい方）、`max_pending_commands` は全要求の未送信基本命令数の上限、`history` は非同期完了履歴の保持件数、`max_wait_us` は照会・観測の待機上限、`max_captures` は最終画像を含む撮影枠数の上限です |
 | `mcp` | MCP の画像取得で省略した辺に適用する既定上限（`default_max_width`・`default_max_height`）です |
 | `recording_errors` | 保存を停止したログ出力先と原因です。詳細は [起動設定・終了・ログ](settings.md#記録の保持と障害) を参照してください |
 
@@ -358,7 +358,7 @@ HTTP の失敗応答はすべて `application/problem+json` の共通型 `Proble
 | HTTP | `code` | 対処 |
 |---:|---|---|
 | 400 | `invalid_argument` | 型、ボタン名、時刻指定、値の組み合わせを修正します（本文の受信失敗でも応答可能ならこのコードになります） |
-| 400 | `command_limit_exceeded` | 自動解除を含む展開後命令数を `max_commands` と `max_pending_commands` の両方に収めます |
+| 400 | `command_limit_exceeded` | 自動解除を含む展開後命令数を `status.limits.max_commands` 以下にします |
 | 403 | `forbidden`、`mock_disabled` | 前者は `Host` / `Origin`、後者は対象系統の起動設定を確認します |
 | 404 | `route_not_found`、`request_not_found` | 前者は API パス、後者は非同期の要求 ID・再起動の有無・`history` 件数を確認します |
 | 405、413、415 | `method_not_allowed`、`payload_too_large`、`unsupported_media_type` | 順に HTTP メソッド、本文サイズ（最大 4 MiB）、`Content-Type` を確認 |
