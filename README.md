@@ -42,7 +42,9 @@ MCP の Streamable HTTP URL は `http://127.0.0.1:10740/mcp` です。実機を�
 
 ## クライアント開発
 
-実装手順、JSON 規則、エラー対処、互換性規則は [クライアント開発ガイド](docs/client.md) を参照してください。製品の版、HTTP API の版（`/api/v1`、OpenAPI `info.version: 1.0.0`）、MCP プロトコル版は別管理です。
+**HTTP API と MCP ツールは安定化期間中です。** `/api/v1` と `/mcp` のまま破壊的変更を行うことがあります。更新前にリリースノートと[互換性とバージョン](docs/client.md#互換性とバージョン)を確認してください。
+
+実装手順、JSON 規則、エラー対処は [クライアント開発ガイド](docs/client.md) を参照してください。製品の版、HTTP API の版（OpenAPI の `info.version`）、MCP プロトコル版は別管理です。
 
 - 機械可読定義
   - HTTP API: [OpenAPI 3.1 定義](docs/openapi.json)
