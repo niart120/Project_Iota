@@ -3,10 +3,16 @@ name: Release candidate
 on:
   workflow_dispatch:
     inputs:
-      create_draft:
-        description: Create a draft release with the verified ZIP and checksum
+      publish:
+        description: Publish the verified ZIP and checksum as a stable release
         type: boolean
         default: false
+      expected_sha:
+        description: Full main commit SHA reviewed for publication (required to publish)
+        type: string
+      notice:
+        description: Optional Markdown preceding the generated release notes
+        type: string
 
 permissions:
   contents: read
@@ -22,6 +28,8 @@ jobs:
 
   candidate:
     needs: checks
+    outputs:
+      tag: ${{ steps.product.outputs.tag }}
     permissions:
       contents: write
     runs-on: windows-2025
@@ -35,16 +43,19 @@ jobs:
       - name: Rust stable
         run: rustup toolchain install stable --profile minimal --no-self-update
       - name: Identify candidate
+        id: product
         run: |
           $metadata = cargo metadata --locked --no-deps --format-version 1 | ConvertFrom-Json
           $product = @($metadata.packages | Where-Object name -eq 'iota-gameio')
           if ($product.Count -ne 1) { throw 'Expected one iota-gameio package' }
           "IOTA_TAG=v$($product[0].version)" >> $env:GITHUB_ENV
+          "tag=v$($product[0].version)" >> $env:GITHUB_OUTPUT
       - name: Check release availability
-        if: inputs.create_draft
+        if: inputs.publish
         env:
           GH_TOKEN: ${{ github.token }}
-        run: ./.github/scripts/release-draft.ps1 -Tag $env:IOTA_TAG
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+        run: ./.github/scripts/release.ps1 -Tag $env:IOTA_TAG
       - name: Rust cache
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
@@ -76,8 +87,24 @@ jobs:
           )
           $summary
           $summary >> $env:GITHUB_STEP_SUMMARY
-      - name: Create and verify draft release
-        if: inputs.create_draft
+      - name: Publish and verify release
+        if: inputs.publish
         env:
           GH_TOKEN: ${{ github.token }}
-        run: ./.github/scripts/release-draft.ps1 -Tag $env:IOTA_TAG -Create
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+          RELEASE_NOTICE: ${{ inputs.notice }}
+        run: ./.github/scripts/release.ps1 -Tag $env:IOTA_TAG -Publish
+
+  reference:
+    # GITHUB_TOKEN で公開した release は docs.yml の published を発火しない。
+    needs: candidate
+    if: inputs.publish
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - name: Start HTTP API reference update for the published tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.candidate.outputs.tag }}
+        run: gh workflow run docs.yml --repo "$GITHUB_REPOSITORY" --ref "$TAG"
