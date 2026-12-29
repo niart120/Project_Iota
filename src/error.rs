@@ -26,6 +26,7 @@ pub enum Code {
     MethodNotAllowed,
     NoFrame,
     RequestNotFound,
+    InstanceMismatch,
     QueueFull,
     EnumerationTimeout,
     ReleaseTimeout,
@@ -55,6 +56,7 @@ impl Code {
             Self::MethodNotAllowed => ("method_not_allowed", "HTTP メソッドが許可されていません"),
             Self::NoFrame => ("no_frame", "画像がまだ届いていません"),
             Self::RequestNotFound => ("request_not_found", "非同期要求が見つかりません"),
+            Self::InstanceMismatch => ("instance_mismatch", "IOTA の起動識別子が一致しません"),
             Self::QueueFull => ("queue_full", "入力予約の空きが不足しています"),
             Self::EnumerationTimeout => ("enumeration_timeout", "機器列挙の待機時間を超えました"),
             Self::ReleaseTimeout => ("release_timeout", "機器解放の待機時間を超えました"),
@@ -81,7 +83,9 @@ impl Code {
                 StatusCode::SERVICE_UNAVAILABLE
             }
             Internal => StatusCode::INTERNAL_SERVER_ERROR,
-            AlreadyConnected | Disconnected | FormatChanged | NoFrame => StatusCode::CONFLICT,
+            AlreadyConnected | Disconnected | FormatChanged | NoFrame | InstanceMismatch => {
+                StatusCode::CONFLICT
+            }
             InvalidArgument | CommandLimitExceeded | CaptureLimitExceeded => {
                 StatusCode::BAD_REQUEST
             }

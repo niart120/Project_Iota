@@ -19,7 +19,7 @@ function check(value: unknown): asserts value {
 // openapi-fetch が追加情報を含む応答から既知のフィールドを読めることを確認する。
 const future = createClient<paths>({
   baseUrl: process.argv[2],
-  fetch: async () => Response.json({ request_id: "job-1", start_us: 500, accepted_us: 400 }),
+  fetch: async () => Response.json({ instance_id: "boot", request_id: "job-1", start_us: 500, accepted_us: 400 }),
 });
 const receipt = (await future.POST("/input/dispatch", {
   body: { commands: [{ replace: {} }] },
@@ -38,7 +38,7 @@ const reason: components["schemas"]["Reason"] = { code: "future", detail: "説�
 const unknownStatus: components["schemas"]["InputProgress"] = "future";
 for (const status of [400, 409, 503, 422, 200]) {
   const body = status === 200
-    ? { request_id: "job", start_us: 5, status: "failed", total: 2, sent: 1, sent_us: [7], reason }
+    ? { instance_id: "boot", request_id: "job", start_us: 5, status: "failed", total: 2, sent: 1, sent_us: [7], reason }
     : { ...problem, status };
   const next = createClient<paths>({
     baseUrl: process.argv[2],
@@ -113,10 +113,13 @@ for (const [path, info, size] of [
 const active = (await client.POST("/input/connect", { body: { device: "mock" } })).data;
 check(active?.status === "connected" && active.target);
 const reconnect: components["schemas"]["InputConnect"] = active.target;
+const instance_id = (await client.POST("/status", { body: {} })).data?.instance_id;
+check(instance_id);
 const clock = (await client.POST("/clock", { body: {} })).data;
 check(clock);
 const start = clock.now_us + 20_000;
 const relative: Sequence = {
+  instance_id,
   start_us: start,
   commands: [
     { replace: { buttons: ["X"] }, hold_us: 30_000 },
@@ -131,19 +134,19 @@ const absolute: Sequence = {
 };
 for (const body of [relative, absolute]) {
   const job = (await client.POST("/input/dispatch", { body })).data;
-  check(job?.start_us === start);
-  const result = (await client.POST("/input/poll", {
-    body: { request_id: job.request_id, wait_us: 2_000_000 },
+  check(job?.start_us === start && job.instance_id === instance_id);
+  const result: components["schemas"]["Result"] | undefined = (await client.POST("/input/poll", {
+    body: { instance_id, request_id: job.request_id, wait_us: 2_000_000 },
   })).data;
   check(result?.start_us === start && result.status === "completed" && result.sent === 3);
-  check(result.sent_us[2] >= start + 30_000);
+  check(result.instance_id === instance_id && result.sent_us[2] >= start + 30_000);
   const state = (await client.POST("/input/status", { body: {} })).data?.state;
   check(state && state.buttons.length === 1 && state.buttons[0] === "L");
   const replay = await client.POST("/input/act", {
     body: { commands: [{ replace: state }] },
   });
   check(replay.data?.sent === 1);
-  check((await client.POST("/input/stop", { body: {} })).data);
+  check((await client.POST("/input/stop", { body: { instance_id } })).data?.instance_id === instance_id);
 }
 const bad = await client.POST("/input/act", {
   body: { commands: [{ patch: { left: [101, 0] } }] },

@@ -28,6 +28,10 @@ impl Timing {
 #[serde(deny_unknown_fields)]
 #[schemars(rename = "Sequence")]
 pub struct Request {
+    /// status の instance_id と一致する起動でだけ実行する。省略時は照合しない。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(default,with="String",length(min=1),transform=no_null_default)]
+    instance_id: Option<String>,
     /// 開始予定の QPC 時刻（µs）。省略時は相対列なら受付時刻、絶対列なら最小の at_us。絶対列ではその最小値以前に限る。
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(default,with="Time",transform=no_null_default)]
@@ -139,6 +143,7 @@ impl Request {
             )
             .at("/commands"));
         }
+        crate::ids::check_instance(self.instance_id.as_deref())?;
         Ok(Prepared {
             start,
             request: self,

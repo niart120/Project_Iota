@@ -196,6 +196,7 @@ fn with_images<S: serde::Serialize>(
         }
     }
     let meta = rmcp::object!({
+        "instance_id": ids::instance(),
         "request_id": ids::request(result.request_id),
         "start_us": result.start_us,
         "sent_us": result.sent_us,

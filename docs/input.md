@@ -146,16 +146,34 @@ QPC 時刻 `5000000` から同じ操作を行い、最初の入力の 50 ms 前�
 
 ## 予約・照会・取消・停止
 
+### 起動を指定した入力
+
+再起動後の IOTA に以前の入力や後始末が届くのを防ぐには、操作を始める前に `status` で取得した `instance_id` を、最初の入力から最後の `stop` まで使います。対象は HTTP の `act`（MCP では `act_and_observe`）、`dispatch`、`poll`、`cancel`、`cancel_all`、`stop` です。HTTP の本文または MCP のツール引数の最上位に指定します。
+
+| 操作 | 引数の例 |
+|---|---|
+| 予約 | `{"instance_id":"8cf2","commands":[{"replace":{"buttons":["A"]}}]}` |
+| 個別取消 | `{"instance_id":"8cf2","request_id":"8cf2-r17"}` |
+| 全停止 | `{"instance_id":"8cf2"}` |
+
+`instance_id` を省略すると起動を照合しません。指定時は空でない文字列が必要です。JSON をデコードした文字列を、空白や大文字小文字も含めて完全一致で比較します。
+
+引数の型、命令の組み合わせ、設定上の上限などを検査してから、機器状態や予約の空き枠、履歴を調べる前に起動を照合します。不一致なら `409 instance_mismatch` を返します。未知の予約 ID でも待機せず、入力、予約、取消、解除、付随する撮影を行いません。条件を外したり、新しい ID に差し替えたりして自動再送しないでください。以前の要求の実行結果や実機での解除は、この拒否からは判断できません。
+
+条件を省略しても、操作を受け付けた起動の ID が HTTP の 200 応答では最上位の `instance_id`、MCP では `_meta.instance_id` に入ります。照会と個別取消では予約を登録した起動を指します。送信失敗や取消で終了した入力の結果、取消 0 件、未接続での停止成功も同じです。
+
+同じ起動内での機器の切り替えや、他のクライアントによる操作は検出できません。`stop` の作用範囲はその起動の全クライアントです。
+
 ### `dispatch`・`poll`・`act` の動作
 
-- `dispatch`: 操作列を予約し、サーバー発行の `request_id` と確定した `start_us` を返します（例: `{"request_id": "8cf2-r17", "start_us": 5000000}`。再起動で無効）。
+- `dispatch`: 操作列を予約し、サーバー発行の `request_id` と確定した `start_us` を返します（HTTP の例は `{"instance_id":"8cf2","request_id":"8cf2-r17","start_us":5000000}`）。再起動で予約 ID は無効になります。
 - `poll`: `{"request_id": "8cf2-r17", "wait_us": 100000}` のように指定し、終了または待機満了まで待ちます（`wait_us` 省略・`0` は即時）。完了履歴は終了順に `limits.history` 件まで保持し、期限外や同期要求の照会は `request_not_found` になります。
 - `act`: 同じ結果を完了まで無期限に待って返し、再照会用には保存しません。HTTP 接続を閉じても予約は消えません。
 
 入力スレッドは新着要求と Windows 高精度タイマーを待ち、QPC を読み直して予定時刻到達後にのみ送信します。`sent_us` はフレームを組み立てて最初の書き込みを呼ぶ直前の QPC 時刻（mock は成功返却直前）で、書き込み完了分だけ送信順に記録します。ゲーム機側での受信や画面反映の時刻は含みません。
 
 ```json
-{"request_id":"8cf2-r17","start_us":5000000,"status":"running","total":4,"sent":1,"sent_us":[5000120],"reason":null}
+{"instance_id":"8cf2","request_id":"8cf2-r17","start_us":5000000,"status":"running","total":4,"sent":1,"sent_us":[5000120],"reason":null}
 ```
 
 ### 取消と停止の違い
@@ -174,7 +192,7 @@ QPC 時刻 `5000000` から同じ操作を行い、最初の入力の 50 ms 前�
 送信失敗時の例です（失敗した命令の試行時刻は活動記録の `execution` にのみ残ります）。
 
 ```json
-{"request_id":"8cf2-r17","start_us":5000000,"status":"failed","total":4,"sent":2,"sent_us":[5000120,5080040],"reason":{"code":"write_failed","detail":"書き込みに失敗しました"}}
+{"instance_id":"8cf2","request_id":"8cf2-r17","start_us":5000000,"status":"failed","total":4,"sent":2,"sent_us":[5000120,5080040],"reason":{"code":"write_failed","detail":"書き込みに失敗しました"}}
 ```
 
 - 送信失敗時は、失敗を起こした要求と既に一部送信済みの他要求が `failed`、未開始の要求が `cancelled` になります。全予約を破棄し、ニュートラル送信を試みて入力機器を切断します（映像・音声は継続）。

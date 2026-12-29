@@ -46,9 +46,10 @@ HTTP API と MCP クライアントを実装する際の共通ルール、接続
 
 ### ID・世代と画像寸法
 
-- `request_id` と `generation` はサーバーが発行する識別子です。内部形式に依存せず、返された文字列をそのまま渡してください。
+- `instance_id`、`request_id`、`generation` はサーバーが発行する識別子です。内部形式に依存せず、返された文字列をそのまま渡してください。
   - 空文字は `invalid_argument`
-  - 旧起動の `request_id` は `request_not_found`
+  - [起動を指定した入力](input.md#起動を指定した入力)で `instance_id` が一致しない場合は `instance_mismatch`
+  - 起動の指定がないか一致していて、`request_id` が旧起動のものなら `request_not_found`
   - 旧世代の `generation` は `format_changed`
 - `request_id` は HTTP・MCP・活動記録で共通です（JSON-RPC の `id` とは別）。再照会・個別取消に使えるのは `dispatch` の `request_id` のみです。
 - 静止画の縮小寸法はいずれの経路でも拡大を行いません。
@@ -88,14 +89,14 @@ import createClient from "openapi-fetch";
 import type { paths } from "./schema.js";
 
 const client = createClient<paths>({ baseUrl: "http://127.0.0.1:10740/api/v1" });
-const input = await client.POST("/input/status", { body: {} });
-const target = input.data?.target;
-if (!target || !("device" in target) || target.device !== "mock") {
+const { data } = await client.POST("/status", { body: {} });
+const target = data?.input.target;
+if (!data || !target || !("device" in target) || target.device !== "mock") {
   throw new Error("模擬入力が必要です");
 }
 
 const result = await client.POST("/input/act", {
-  body: { commands: [{ patch: { press: ["A"] }, hold_us: 80_000 }] },
+  body: { instance_id: data.instance_id, commands: [{ patch: { press: ["A"] }, hold_us: 80_000 }] },
 });
 if (!result.data) throw new Error(JSON.stringify(result.error));
 const { status, sent, sent_us, reason } = result.data;
@@ -118,6 +119,7 @@ node press.mts
 
 ```python
 import json
+from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 def post(path, **args):
@@ -132,24 +134,38 @@ def post(path, **args):
             return json.loads(data)
         return data, int(res.headers["X-Iota-At-Us"])
 
-assert post("input/status")["target"] == {"device": "mock"}
+status = post("status")
+if status["input"]["target"] != {"device": "mock"}:
+    raise RuntimeError("模擬入力が必要です")
+instance = status["instance_id"]
 raw, acquired = post("video/observe", format="raw", after_us=0)
 button = "A" if raw[-1] < 128 else "B"
 due = max(acquired, post("clock")["now_us"]) + 200_000
 
+should_stop = True
 try:
     accepted = post(
         "input/dispatch",
+        instance_id=instance,
         commands=[{"at_us": due, "patch": {"press": [button]}, "hold_us": 50_000}],
     )
-    result = post("input/poll", request_id=accepted["request_id"], wait_us=1_000_000)
+    result = post(
+        "input/poll", instance_id=instance, request_id=accepted["request_id"], wait_us=1_000_000
+    )
     if result["status"] == "completed":
         png, captured = post("video/observe", after_us=result["sent_us"][-1])
         print(result["sent_us"], captured, len(png))
     else:
         print(result)
+except HTTPError as error:
+    if error.code != 409:
+        raise
+    problem = json.load(error)
+    should_stop = problem["code"] != "instance_mismatch"
+    raise RuntimeError(problem) from error
 finally:
-    post("input/stop")
+    if should_stop:
+        post("input/stop", instance_id=instance)
 ```
 
 ### 時計と静止画待機
@@ -263,7 +279,8 @@ A を 200 ms 押して離し、開始時・100 ms 後・終了時の 3 枠を撮
 
 | ツール | `structuredContent` の構造 | `outputSchema` |
 |---|---|---|
-| `status`、`clock`、`dispatch`、`cancel_all`、`stop` | 対応する HTTP 応答と共通 | あり |
+| `status`、`clock` | 対応する HTTP 応答と共通 | あり |
+| `dispatch`、`cancel_all`、`stop` | 対応する HTTP 応答から `instance_id` を除いた項目 | あり |
 | `list_devices`、`connect_device`、`disconnect_device` | 対応する HTTP 応答の最上位に `kind` を追加 | あり |
 | `cancel` | `request_id`、`status`、`total`、`sent`、`reason` | あり |
 | `poll` | `input`（上記進捗）、`captures`（照会時の 1 枠）、異常・欠落時は `notice` | あり |
@@ -295,6 +312,7 @@ A を 200 ms 押して離し、開始時・100 ms 後・終了時の 3 枠を撮
 
 | `_meta` のキー | 付くツール | 内容 |
 |---|---|---|
+| `instance_id` | `act_and_observe`、`dispatch`、`poll`、`cancel`、`cancel_all`、`stop` | 操作を受け付けた起動の ID。受理後の送信失敗で `isError: true` になった場合も含む |
 | `request_id` | `poll`、`act_and_observe` | 操作 ID（同期要求は ID で照会・個別取消不可） |
 | `start_us`、`sent_us` | `poll`、`act_and_observe`、`cancel` | 開始予定時刻、送信成功した各命令の PC 側送信時刻の配列 |
 | `captures` | `observe`、`poll`、`act_and_observe` | 成功した画像のみの配列。各要素に `slot` と `image`（`at_us`、`requested_us`、`width`、`height`、`generation`、`observation_id`、`request_id`）。単独観測は `slot: "latest"`、`request_id: null` |
@@ -345,6 +363,7 @@ HTTP の失敗応答はすべて `application/problem+json` の共通型 `Proble
 | 404 | `route_not_found`、`request_not_found` | 前者は API パス、後者は非同期 ID・再起動の有無・`history` 件数を確認 |
 | 405、413、415 | `method_not_allowed`、`payload_too_large`、`unsupported_media_type` | 順に HTTP メソッド、本文サイズ（最大 4 MiB）、`Content-Type` を確認 |
 | 409 | `unsupported_input` | 接続機器が未対応の入力。`status` の `input.capabilities` を確認 |
+| 409 | `instance_mismatch` | 指定した起動と異なるため今回の要求を拒否。古い操作の後始末を打ち切り、自動再送せず `status` で接続先と押下状態を確認 |
 | 409 | `queue_full` | 予約の消化を待つ。満杯でも取消と停止は実行可能 |
 | 409 | `disconnected`、`already_connected`、`device_releasing` | 接続状態を確認。`releasing` なら完了を待ってから再接続 |
 | 409 | `format_changed` | 配信の形式と世代を `format` で再取得 |

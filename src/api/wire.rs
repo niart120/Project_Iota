@@ -48,6 +48,9 @@ impl IntoResponses for Stream {
 fn detail(code: Code) -> &'static str {
     match code {
         InvalidArgument => "本文・引数・値の組み合わせが不正です。",
+        InstanceMismatch => {
+            "指定された起動と一致しません。条件を外したり ID を差し替えたりして自動再送しないでください。"
+        }
         UnsupportedInput => {
             "接続機器の対応機能を status の input.capabilities で確認してください。"
         }
@@ -108,7 +111,11 @@ fn problems(codes: &[Code]) -> Responses {
 pub(crate) fn problem(group: &[Code]) -> Response {
     use utoipa::openapi::{ContentBuilder, example::ExampleBuilder};
     let examples = group.iter().map(|&code| {
-        let value = crate::Error::new(code, detail(code)).problem();
+        let mut error = crate::Error::new(code, detail(code));
+        if code == InstanceMismatch {
+            error = error.at("/instance_id");
+        }
+        let value = error.problem();
         (
             code.to_string(),
             ExampleBuilder::new().value(Some(value)).build(),
@@ -132,6 +139,7 @@ impl IntoResponses for Submit {
     fn responses() -> Responses {
         problems(&[
             CommandLimitExceeded,
+            InstanceMismatch,
             UnsupportedInput,
             Disconnected,
             QueueFull,
@@ -153,13 +161,19 @@ impl IntoResponses for InputDisconnect {
 pub(super) struct Stop;
 impl IntoResponses for Stop {
     fn responses() -> Responses {
-        problems(&[DeviceError])
+        problems(&[DeviceError, InstanceMismatch])
+    }
+}
+pub(super) struct CancelAll;
+impl IntoResponses for CancelAll {
+    fn responses() -> Responses {
+        problems(&[InstanceMismatch])
     }
 }
 pub(super) struct Lookup;
 impl IntoResponses for Lookup {
     fn responses() -> Responses {
-        problems(&[RequestNotFound])
+        problems(&[RequestNotFound, InstanceMismatch])
     }
 }
 pub(super) struct DisconnectedError;

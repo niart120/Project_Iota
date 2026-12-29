@@ -391,6 +391,7 @@ async fn polling_a_failed_input_is_a_successful_query() {
     assert_eq!(report["reason"]["code"], "write_failed");
     assert_eq!(report["sent"], 0);
     assert_eq!(reply["_meta"]["sent_us"], json!([]));
+    assert_eq!(reply["_meta"]["instance_id"], crate::ids::instance());
     input_worker.begin_shutdown().await.unwrap();
     s.media.shutdown_all().await.unwrap();
 }
@@ -420,6 +421,7 @@ async fn mcp_write_failure_skips_future_slots_and_still_captures_final() {
     let summary = &reply["structuredContent"];
     assert_eq!(reply["isError"], true);
     assert_eq!(summary["input"]["status"], "failed");
+    assert_eq!(reply["_meta"]["instance_id"], crate::ids::instance());
     assert_eq!(summary["input"]["reason"]["code"], "write_failed");
     assert!(summary["input"].get("request_id").is_none());
     assert_eq!(

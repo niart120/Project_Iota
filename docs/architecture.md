@@ -50,6 +50,8 @@ IOTA は単一の Windows コンソールプロセス内で、Tokio ランタイ
 
 HTTP・MCP ともに、外部の生 JSON を共通の検証経路に通してから内部処理へ渡します。
 
+入力操作は [`ids::check_instance`](../src/ids.rs) で起動を照合します。操作列は `Request::prepare` の末尾、照会と個別取消は予約 ID の解決前、一括取消と全停止は入力スレッドへの送付前に判定します。起動 ID はプロセス内で不変で、予約や履歴も同じプロセス内で完結します。このため予約ごとに ID を複製せず、HTTP の応答と MCP の `_meta` を組み立てるときに `ids::instance()` を参照します。
+
 - **厳密なオブジェクト検証**: `serde` 既定のデシリアライズは `Option<T>` に対する明示 `null` や位置引数を許し、また `rmcp` の `Parameters<T>` や `#[serde(flatten)]` は型エラー時のフィールド位置を失います。これを避けるため、[src/error.rs](../src/error.rs) の `object` で明示 `null` を拒否し、`serde_path_to_error` を使う `decode` で JSON Pointer 付きの `Error` に変換します。
 - **HTTP の抽出器**（[src/api/extract.rs](../src/api/extract.rs)）: `POST` はクエリ文字列を禁止し、`Content-Type` を `application/json` に限定します。本文読込中は `closing` を監視します。`FrameRequest` は `format` を先に取り出してから `Observe` を検証することで、`pointer` を保持しています。
 - **MCP の抽出器**（[src/mcp/arguments.rs](../src/mcp/arguments.rs)）: `FromContextPart` を独自実装し、`Args<T>`・`Dispatch`・`WithImage<T>` で HTTP と同じ検証を通します。引数抽出失敗も実行時失敗も [src/mcp.rs](../src/mcp.rs) の `call_tool` で同じ `Problem` 表現へ揃え、エラー時は `structured_content` を空にして先頭テキストへ `Problem` JSON のみを返します（受理後の入力失敗など詳細結果を返す `act_and_observe` は除く）。
