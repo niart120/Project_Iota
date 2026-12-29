@@ -101,11 +101,19 @@ HTTP・MCP ともに、外部の生 JSON を共通の検証経路に通してか
 
 ### Windows 固有処理の境界
 
-Windows API（Media Foundation・WASAPI・COM・D3XX）の呼び出しは、[src/media/win.rs](../src/media/win.rs)・[src/media/camera.rs](../src/media/camera.rs)・[src/media/wasapi.rs](../src/media/wasapi.rs)・[src/media/ponkan.rs](../src/media/ponkan.rs) の各専用スレッド内に閉じ込めています。
+Windows API（Media Foundation・WASAPI・COM・D3XX）の呼び出しは、[src/media/win.rs](../src/media/win.rs)・[src/media/camera.rs](../src/media/camera.rs)・[src/media/wasapi.rs](../src/media/wasapi.rs)・[src/media/ponkan.rs](../src/media/ponkan.rs) の各専用スレッド内に閉じ込めています。取得と列挙はそれぞれの専用スレッド内で完結させます。
 
-- **COM / MF のスレッド完結**: `win::with_mta` が専用スレッド上で `CoInitializeEx(COINIT_MULTITHREADED)` と `scopeguard::defer!` による `CoUninitialize` を 1 対 1 で対応させます。Media Foundation の起動・終了も取得スレッド側で完結させ、コールバック側のワークキューからは呼びません。
-- **確実な解放とエラー結合**: `win::with_cleanup` は `scopeguard::guard` を用いて、正常終了時は解放 API の結果を回収し、panic 巻き戻し時も解放を試みます。取得処理と解放処理の両方が失敗しても最初の `HRESULT` を保持しつつ解放エラーを追記する（`win::finish`）ことで、原因の隠蔽を防いでいます。
-- **カメラのコールバック解放待ち**: Media Foundation の `OnReadSample` は別スレッドから呼ばれ得るため、画像コピー中は状態ロックを保持しません。停止時は進行中のコピー完了を待ち、Source Reader とメディアソースの破棄後、コールバックへの COM 参照が完全に解放されるまで `timeout_us` の範囲で待ちます（詳細は [Windows の映像・録音デバイス](windows.md#停止と解放処理)）。
+- **COM / MF のスレッド完結**: `win::with_mta` が専用スレッド上で [CoInitializeEx](https://learn.microsoft.com/en-us/windows/win32/api/combaseapi/nf-combaseapi-coinitializeex)（MTA 指定）を呼び、`S_FALSE` を含む成功 1 回につき同じスレッドで `scopeguard::defer!` による [CoUninitialize](https://learn.microsoft.com/en-us/windows/win32/api/combaseapi/nf-combaseapi-couninitialize) を 1 回対応させます。[MFStartup](https://learn.microsoft.com/en-us/windows/win32/api/mfapi/nf-mfapi-mfstartup) と `MFShutdown` も専用スレッド内で対応させ、Media Foundation のワークキューからは呼びません。
+- **確実な解放とエラー結合**: `win::with_cleanup` は `scopeguard::guard` を用いて、正常終了時は解放 API の結果を回収し、解放処理だけの失敗も成功にはしません。取得処理と解放処理の両方が失敗しても最初の `HRESULT` を保持したまま終了 API 名と失敗内容を追記する（`win::finish`）ことで、原因の隠蔽を防いでいます。`panic` の巻き戻し時も解放を試みますが、二次エラーの報告は保証しません。
+- **カメラ（Media Foundation）の所有と解放**:
+  - [ActivateObject](https://learn.microsoft.com/en-us/windows/win32/api/mfobjects/nf-mfobjects-imfactivate-activateobject) が成功した時点で終了責任を引き受けます。Source Reader に [MF_SOURCE_READER_DISCONNECT_MEDIASOURCE_ON_SHUTDOWN](https://learn.microsoft.com/en-us/windows/win32/medfound/mf-source-reader-disconnect-mediasource-on-shutdown) を指定し、Reader の破棄後に取得側が `ShutdownObject` を 1 回呼びます（Reader 作成や形式設定の失敗時も同様です）。
+  - 形式変換には [Source Reader の映像処理](https://learn.microsoft.com/en-us/windows/win32/medfound/mf-source-reader-enable-advanced-video-processing) を使い、[走査線の間隔](https://learn.microsoft.com/en-us/windows/win32/medfound/mf-mt-default-stride-attribute) を確認して上下の向きを揃えます。映像コピーで成功した [Lock2DSize](https://learn.microsoft.com/en-us/windows/win32/api/mfobjects/nf-mfobjects-imf2dbuffer2-lock2dsize) または [Lock](https://learn.microsoft.com/en-us/windows/win32/api/mfobjects/nf-mfobjects-imfmediabuffer-lock) に対応する解除を必ず行います。
+  - 未完了の `ReadSample` は最大 1 件に制限します。停止が読み取り通知に先行した場合は未着のフレームを待たず、後から届いたフレームもコピーしません。停止処理から Source Reader へ追加の操作は要求しません。
+  - [コールバックは別スレッドで動き得る](https://learn.microsoft.com/en-us/windows/win32/api/mfreadwrite/nn-mfreadwrite-imfsourcereadercallback)ため、画像コピー中は状態ロックを保持しません。読み取り通知がすでに始まっている場合は、進行中のコピーとバッファ解除の完了を待って結果を回収します。Reader とメディアソースの破棄後は、コールバックの最後の COM 参照が解放されるまで最長 `timeout_us` 待ち、解放中に届いた読み取りエラーも回収します。停止に伴う通常の取消は失敗に数えません。
+- **録音（WASAPI）の所有と解放**:
+  - [GetService で取得した IAudioCaptureClient](https://learn.microsoft.com/en-us/windows/win32/api/audioclient/nn-audioclient-iaudiocaptureclient) は取得スレッド上で解放します。
+  - [GetBuffer と ReleaseBuffer](https://learn.microsoft.com/en-us/windows/win32/api/audioclient/nf-audioclient-iaudiocaptureclient-getbuffer) は同じスレッドで交互に呼び、サンプル組数が `0` のときは `ReleaseBuffer` を省きます。パケットは配信処理へ渡す前に返却します。
+  - `Start` が成功した場合に限り、待機や取得の失敗時も `Stop` を試みます。録音用イベントはクライアント解放後に閉じます。
 
 ## バッファ寿命・送信停滞・記録の責務
 

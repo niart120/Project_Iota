@@ -19,11 +19,11 @@ HTTP API と MCP クライアントを実装する際の共通ルール、接続
 
 | 項目 | 内容 |
 |---|---|
-| `instance_id` | サーバー起動ごとに変わる識別子。変化していれば以前の `request_id`・`generation`・形式情報を破棄する |
-| `input` / `video` / `audio` | 各系統の接続状態。入力は `capabilities`（対応機能）と `state`（現在の押下）、映像・音声は `format` を含む |
-| `limits` | `max_commands`・`max_pending_commands`（自動解除を含む基本命令数）、`history`（非同期完了履歴の保持数）、`max_wait_us`（照会・観測の待機上限）、`max_captures`（最終画像を含む撮影枚数上限） |
+| `instance_id` | サーバー起動ごとに変わる起動 ID。前回から変わっていれば、以前の `request_id`・`generation`・形式情報を破棄する |
+| `input` / `video` / `audio` | 各系統の接続状態。入力には対応機能（`capabilities`）と現在の押下状態（`state`）が、映像・音声には配信形式（`format`）が入る |
+| `limits` | `max_commands` と `max_pending_commands`（自動解除を含む基本命令数の上限）、`history`（非同期完了履歴の保持件数）、`max_wait_us`（照会・観測の待機上限）、`max_captures`（最終画像を含む撮影枠数の上限） |
 | `mcp` | MCP の画像取得で省略した辺に適用する既定上限（`default_max_width`・`default_max_height`） |
-| `recording_errors` | 保存停止中のログ出力先と原因（[起動設定・終了・ログ](settings.md#記録の保持と障害)） |
+| `recording_errors` | 保存を停止したログ出力先と原因。詳細は [起動設定・終了・ログ](settings.md#記録の保持と障害) を参照 |
 
 ### 接続状態（`status`）ごとの対処
 
@@ -31,8 +31,8 @@ HTTP API と MCP クライアントを実装する際の共通ルール、接続
 |---|---|
 | `connected` | そのまま操作・観測・受信できる |
 | `disconnected` | 必要な接続先を選んで `connect` する |
-| `connecting` / `releasing` | 映像・音声の接続中または解放中。接続を繰り返さず、少し待って状態を再照会する |
-| `failed` | `error` を記録して原因を確認する。未接続での明示 `disconnect` は成功し、異常表示を消去できる |
+| `connecting` / `releasing` | 映像・音声の接続処理中または解放中。接続を繰り返さず、少し待って状態を再照会する |
+| `failed` | `error` を記録して原因を確認する。未接続状態での明示 `disconnect` も成功し、異常状態と `error` を解消できる |
 
 ### 同じ入力先への再接続
 
@@ -48,10 +48,10 @@ HTTP API と MCP クライアントを実装する際の共通ルール、接続
 
 - `instance_id`、`request_id`、`generation` はサーバーが発行する識別子です。内部形式に依存せず、返された文字列をそのまま渡してください。
   - 空文字は `invalid_argument`
-  - [起動を指定した入力](input.md#起動を指定した入力)で `instance_id` が一致しない場合は `instance_mismatch`
-  - 起動の指定がないか一致していて、`request_id` が旧起動のものなら `request_not_found`
+  - [起動 ID を指定した入力](input.md#起動-id-を指定した入力) で `instance_id` が一致しない場合は `instance_mismatch`
+  - `instance_id` を省略したか一致していて、`request_id` が旧起動のものなら `request_not_found`
   - 旧世代の `generation` は `format_changed`
-- `request_id` は HTTP・MCP・活動記録で共通です（JSON-RPC の `id` とは別）。再照会・個別取消に使えるのは `dispatch` の `request_id` のみです。
+- `request_id` は HTTP・MCP・活動記録で共通です。JSON-RPC の `id` とは別です。再照会と個別取消に使えるのは `dispatch` の `request_id` のみです。
 - 静止画の縮小寸法はいずれの経路でも拡大を行いません。
   - MCP: 省略した辺にだけ `mcp.default_max_width` / `default_max_height` を適用します。既定が 640×480、原寸が 1920×1080 の場合、`{"max_width": 1280}` は高さ 480 に制限され 853×480 になります。大きく撮るには両辺を指定してください。
   - HTTP: 省略した辺は原寸まで使えます。
@@ -60,9 +60,9 @@ HTTP API と MCP クライアントを実装する際の共通ルール、接続
 
 HTTP と MCP で共通する JSON 表記の制約です。
 
-- 同一オブジェクト内でキーを繰り返さないでください（重複キーの拒否は保証しません）。同時押しは `{"press": ["A"], "press": ["B"]}` ではなく `{"press": ["A", "B"]}` と書き、文字列連結を避けて辞書等からシリアライズします。
-- 入れ子を含め定義された項目だけを送ります。任意項目を省略するときはキー自体を省き、明示的な `null` を送らないでください。
-- 整数は小数点・指数を使わず、ゼロは `0` と書きます（例: `{"wait_us": 1000000}`）。`1e6`、`1000000.0`、`-0`、文字列化した数値は拒否します。
+- 同一オブジェクト内でキーを繰り返さないでください。重複キーの拒否は保証しません。同時押しは `{"press": ["A"], "press": ["B"]}` ではなく `{"press": ["A", "B"]}` と書き、文字列連結を避けて辞書などからシリアライズしてください。
+- 入れ子を含め、定義された項目だけを送ります。任意項目を省略するときはキー自体を省き、明示的な `null` を送らないでください。
+- 整数は小数点・指数・負のゼロ（`-0`）を使わず、0 はそのまま `0` と書きます（例: `{"wait_us": 1000000}`）。`1e6`、`1000000.0`、`-0`、文字列化した数値は拒否します。
 - 時刻・時間は符号付き 64 ビット整数のマイクロ秒です。`2^53 - 1` を超える値を丸めずに扱える JSON 処理を使ってください。
 
 ## HTTP API
@@ -242,16 +242,16 @@ with urlopen(req) as res:
 
 | 目的 | ツールとポイント |
 |---|---|
-| 機器・入力・上限の確認 | `status({})`。接続済みなら列挙や再接続は不要 |
+| 機器・入力・上限の確認 | `status({})`。すでに接続済みなら列挙や再接続は不要 |
 | 未接続機器の探索 | `list_devices({"kind": "input"})`（`kind` は `input` / `video` / `audio`）。COM ポートから通信方式は判定不可 |
-| 接続・切断 | `connect_device` に `kind` と各接続引数を渡す（例: `{"kind": "video", "device": "mock"}`）。入力は接続時に全解除を送信。切替は先に `disconnect_device({"kind": "video"})` |
+| 接続・切断 | `connect_device` に `kind` と各接続引数を渡す（例: `{"kind": "video", "device": "mock"}`）。入力は接続時に全解除フレームを送信する。切替時は先に `disconnect_device({"kind": "video"})` を呼ぶ |
 | 時計の取得 | `clock({})`。QPC の現在値 `now_us`（µs）を取得 |
 | 画面の確認 | `observe({})`。新しい画像を待つなら `observe({"wait_us": 1000000})` |
-| 短い操作と撮影 | `act_and_observe` に `commands` を送る。押下を残さない場合は `hold_us` を指定（終了時の暗黙全解除はなし） |
-| 長い操作・個別取消 | `dispatch` で `request_id` を受け、`poll` で確認（`wait_us` 省略は即時。画像は照会時点のもの） |
-| 予約取消・全停止 | `cancel`（指定 ID のみ）・`cancel_all`（全予約）は押下を維持。`stop` は全クライアントの全予約取消と全解除を同時実行（`cancelled: 0` でも接続中なら全解除） |
+| 短い操作と撮影 | `act_and_observe` に `commands` を送る。押下を残さない場合は `hold_us` を指定する。操作終了時の暗黙の全解除はない |
+| 長い操作・個別取消 | `dispatch` で `request_id` を受け、`poll` で確認する。`wait_us` を省略すると即時応答し、画像は照会時点のものが返る |
+| 予約取消・全停止 | `cancel`（指定 ID のみ）と `cancel_all`（全予約）は押下を維持する。`stop` は全クライアントの全予約取消と全解除を同時に実行し、`cancelled: 0` でも接続済みなら全解除する |
 
-A を 200 ms 押して離し、開始時・100 ms 後・終了時の 3 枠を撮影する例です（[操作列の仕様](input.md) は HTTP と共通）。
+A を 200 ms 押して離し、開始時・100 ms 後・終了時の 3 枠を撮影する例です。[操作列の仕様](input.md) は HTTP と共通です。
 
 ```json
 {
@@ -269,13 +269,13 @@ A を 200 ms 押して離し、開始時・100 ms 後・終了時の 3 枠を撮
 }
 ```
 
-- `capture_offsets_us` は開始予定からの µs を重複なく昇順で指定し、自動解除を含む最終送信予定より前に置きます（最終枠を含め `max_captures` 枚以内）。
-- 各枠はその時点で保持中の最新画像を使い、予定時刻ちょうどの取得や異なるフレームであることは保証しません。
+- `capture_offsets_us` には開始予定からの経過時間（µs）を重複なく昇順で指定し、自動解除を含む最終送信予定より前に置きます。最終画像を含めて `max_captures` 枠以内で指定してください。
+- 各撮影枠はその時点で保持中の最新画像を使います。予定時刻ちょうどの取得や、枠ごとに異なるフレームになることは保証しません。
 - 入力の取消・失敗を確認した時点で未着手の途中枠は欠落（`capture_skipped`）として返し、取得済み画像を残したまま最終撮影も試みます。正常完了時は予定を過ぎた途中枠も順に撮影します。
 
 ### ツール応答の読み方
 
-`tools/list` の `outputSchema` は成功時の `structuredContent` を定義します（`content` と `_meta` は対象外）。構造化結果を返すツールでは先頭テキストにも同じ JSON が入るため、二重に処理しないでください。
+`tools/list` の `outputSchema` は成功時の `structuredContent` を定義します。`content` と `_meta` は対象外です。構造化結果を返すツールでは先頭テキストにも同じ JSON が入るため、二重に処理しないでください。
 
 | ツール | `structuredContent` の構造 | `outputSchema` |
 |---|---|---|
@@ -287,21 +287,21 @@ A を 200 ms 押して離し、開始時・100 ms 後・終了時の 3 枠を撮
 | `observe`、`act_and_observe` | `observe` はなし。`act_and_observe` は途中撮影・画像欠落・取消・入力失敗時のみ詳細を返す | なし |
 
 - 映像・音声の切断成功はどちらも `format: null` になるため、`kind` で区別します（例: `{"kind": "video", "status": "disconnected", "device": null, "error": null, "format": null}`）。`status` の `video`・`audio` には `kind` は付きません。
-- 出力を厳密検証する場合は JSON Schema Draft 2020-12 対応の検証器を使ってください。TypeScript SDK 1.32.3 の既定検証器は `uint` などの形式を無視し、`prefixItems` によるタッチ座標（X: `0`～`319`、Y: `0`～`239`）の軸別上限も検査しません（入力時はサーバー側で検査します）。
+- 出力を厳密に検証する場合は JSON Schema Draft 2020-12 対応の検証器を使ってください。一部のクライアント SDK 既定検証器では `uint` などの形式や、`prefixItems` によるタッチ座標（X: `0`～`319`、Y: `0`～`239`）の軸別上限を検査しないことがあります。入力時はサーバー側で必ず検査します。
 - 応答を読むときは、まず JSON-RPC の `error` とツール結果の `isError` を確認します。引数拒否や単独観測失敗は `isError: true` で、先頭テキストに `Problem` の JSON だけが入り、成功用の `structuredContent` はありません。
 
 ### 入力結果と撮影結果の判定
 
-`observe` と、途中撮影なしの正常な `act_and_observe` は `content` に PNG のみを返します。`act_and_observe` は入力終了を確認して途中枠を確保してから、保持中の最新画像を最終枠に使います（途中画像の変換完了は待たず、入力送信前の画像になることもあります）。画面が変わらなくてもすぐ再入力せず、まず `observe` で確認してください。
+`observe` と、途中撮影なしで正常完了した `act_and_observe` は `content` に PNG のみを返します。`act_and_observe` は入力終了を確認して途中枠を確保してから、保持中の最新画像を最終枠に使います。途中画像の変換完了は待たず、入力送信前の画像になることもあります。画面が変わらなくてもすぐ再入力せず、まず `observe` で確認してください。
 
 #### 成否の判定ルール
 
 | 状況 | `isError` | 確認内容 |
 |---|---|---|
-| 撮影のみ失敗（入力は正常完了・継続中） | `false` | 入力と後続撮影は継続。`captures[].error` と `notice` を確認し、入力は再送しない |
-| 同期入力が `cancelled` | `false` | `input.status`・`input.sent`・`input.total`・`notice` を確認。解除予約も消えるため `status` で押下を確認 |
-| 受理後の同期入力が `failed` | `true` | `input` と `captures` の詳細結果が返る。送信済み件数（`sent`）と機器状態を確認し自動再送しない |
-| `poll` の照会成功（対象入力が `failed` でも） | `false` | 必ず `input.status` と `input.sent` を確認。`pending` / `running` なら同じ `request_id` で再照会 |
+| 撮影のみ失敗（入力は正常完了・継続中） | `false` | 入力と後続撮影は継続する。`captures[].error` と `notice` を確認し、入力は再送しない |
+| 同期入力が `cancelled` | `false` | `input.status`・`input.sent`・`input.total`・`notice` を確認する。解除予約も消えるため `status` で押下状態を確認する |
+| 受理後の同期入力が `failed` | `true` | `input` と `captures` の詳細結果が返る。送信済み件数（`sent`）と機器状態を確認し、自動再送しない |
+| `poll` の照会成功（対象入力が `failed` でも） | `false` | 必ず `input.status` と `input.sent` を確認する。`pending` / `running` なら同じ `request_id` で再照会する |
 
 #### 詳細結果と `_meta`
 
@@ -312,15 +312,15 @@ A を 200 ms 押して離し、開始時・100 ms 後・終了時の 3 枠を撮
 
 | `_meta` のキー | 付くツール | 内容 |
 |---|---|---|
-| `instance_id` | `act_and_observe`、`dispatch`、`poll`、`cancel`、`cancel_all`、`stop` | 操作を受け付けた起動の ID。受理後の送信失敗で `isError: true` になった場合も含む |
-| `request_id` | `poll`、`act_and_observe` | 操作 ID（同期要求は ID で照会・個別取消不可） |
-| `start_us`、`sent_us` | `poll`、`act_and_observe`、`cancel` | 開始予定時刻、送信成功した各命令の PC 側送信時刻の配列 |
+| `instance_id` | `act_and_observe`、`dispatch`、`poll`、`cancel`、`cancel_all`、`stop` | 操作を受け付けた起動 ID。受理後の送信失敗で `isError: true` になった場合も含む |
+| `request_id` | `poll`、`act_and_observe` | 要求 ID。同期要求は ID での照会・個別取消ができない |
+| `start_us`、`sent_us` | `poll`、`act_and_observe`、`cancel` | 開始予定時刻、送信に成功した各命令の PC 側送信時刻の配列 |
 | `captures` | `observe`、`poll`、`act_and_observe` | 成功した画像のみの配列。各要素に `slot` と `image`（`at_us`、`requested_us`、`width`、`height`、`generation`、`observation_id`、`request_id`）。単独観測は `slot: "latest"`、`request_id: null` |
 
 ### 通信切断時の挙動
 
-- `act_and_observe` の応答を失った場合、受理前か受理後かは応答だけでは判別できません。自動再送せず `status` で押下と予約数を確認してください。結果確認や個別取消が必要なら、最初から `dispatch` を使って `request_id` を控えます（`poll` の途中で切れても同じ ID で再照会できます）。
-- サーバーは通信切断を検知すると、その要求の `observe`・`act_and_observe`・`poll` の待機と撮影処理を打ち切ります（保存依頼済みの画像は取り消さず、タイミングにより未受信画像が保存されることがあります）。
+- `act_and_observe` の応答を失った場合、受理前か受理後かは応答だけでは判別できません。自動再送せず `status` で押下状態と未送信の基本命令数を確認してください。結果確認や個別取消が必要なら、最初から `dispatch` を使って `request_id` を控えます。`poll` の途中で切れても同じ `request_id` で再照会できます。
+- サーバーは通信切断を検知すると、その要求の `observe`・`act_and_observe`・`poll` の待機と撮影処理を打ち切ります。保存依頼済みの画像は取り消されないため、タイミングにより未受信画像が保存されることがあります。
 - 通信切断や JSON-RPC の `notifications/cancelled` で入力予約を取り消すことはできません。
 
 ## エラー
@@ -363,7 +363,7 @@ HTTP の失敗応答はすべて `application/problem+json` の共通型 `Proble
 | 404 | `route_not_found`、`request_not_found` | 前者は API パス、後者は非同期 ID・再起動の有無・`history` 件数を確認 |
 | 405、413、415 | `method_not_allowed`、`payload_too_large`、`unsupported_media_type` | 順に HTTP メソッド、本文サイズ（最大 4 MiB）、`Content-Type` を確認 |
 | 409 | `unsupported_input` | 接続機器が未対応の入力。`status` の `input.capabilities` を確認 |
-| 409 | `instance_mismatch` | 指定した起動と異なるため今回の要求を拒否。古い操作の後始末を打ち切り、自動再送せず `status` で接続先と押下状態を確認 |
+| 409 | `instance_mismatch` | 指定した起動 ID と異なるため今回の要求を拒否。古い操作の後始末を打ち切り、自動再送せず `status` で接続先と押下状態を確認 |
 | 409 | `queue_full` | 予約の消化を待つ。満杯でも取消と停止は実行可能 |
 | 409 | `disconnected`、`already_connected`、`device_releasing` | 接続状態を確認。`releasing` なら完了を待ってから再接続 |
 | 409 | `format_changed` | 配信の形式と世代を `format` で再取得 |

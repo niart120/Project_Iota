@@ -1,41 +1,53 @@
-# 127.0.0.1 の待受ポート。1～65535
+# 127.0.0.1 の待受ポート（1～65535）
 port = 10740
-# 使用する系統のコメントを外す。mock はここで指定した系統のみ再接続可。
+
+# 使用する系統のコメントを外して接続先を指定します。
+# 模擬機器（mock）は、ここで指定して起動した系統に限り再接続できます。
 # input = "mock"
 # video = "mock"
 # audio = "mock"
-# 映像・音声は list の devices 内の device を指定。入力は方式と COM 番号を確認して指定。
+
+# 実機を使う場合:
+# - 映像・音声は list の devices に含まれる device の文字列を指定します。
+# - 入力は通信方式と COM 番号を確認してから指定します。
 # input = "ch552:COM3"
+
+# 模擬映像の解像度（各辺 16～8192 px）と目標フレームレート（1～240 fps）
 mock_width = 1920
 mock_height = 1080
 mock_fps = 60
 
-# 1要求の展開後の命令数、全予約数、完了済み非同期結果の保持件数
-max_commands = 1024
-max_pending = 16384
-history = 10000
-# 時間はすべてマイクロ秒。照会上限、列挙・取得途絶・送信停滞・映像音声の解放待ち、未送信PCM、終了全体
-wait_us = 30000000
-timeout_us = 5000000
-audio_buffer_us = 500000
-shutdown_us = 10000000
-# MCP静止画の最大寸法と最終画像を含む枚数
+# 入力予約と結果履歴の上限（命令数は hold_us による自動解除を含みます）
+max_commands = 1024   # 1 回の要求で指定できる展開後の基本命令数
+max_pending = 16384   # サーバー全体で保持できる未送信の基本命令数
+history = 10000       # 完了した非同期要求の結果を保持する件数
+
+# 待機時間・タイムアウトの上限（単位: マイクロ秒）
+wait_us = 30000000        # 静止画観測・非同期結果照会の待機上限
+timeout_us = 5000000      # 機器列挙・取得途絶・送信停滞・映像/音声の解放待ちの上限
+audio_buffer_us = 500000  # 未送信 PCM 音声の保持時間
+shutdown_us = 10000000    # 終了通知からプロセス終了までの全体上限
+
+# MCP 静止画の既定上限（ピクセル）と、最終画像を含む最大撮影枠数
 max_width = 640
 max_height = 480
 max_captures = 32
 
 [log]
-# 設定ファイルの親からの相対パス、または絶対パス
+# ログ出力先の親ディレクトリ。相対パスは設定ファイルの親ディレクトリ基準です。
 path = "logs"
-level = "info" # off / error / warn / info
+level = "info"  # off / error / warn / info
 access = false
 request = false
 execution = false
 observation = false
 images = false
-# 分割サイズはバイト。files は現行込み、runs は終了済み起動数
+
+# 各ログファイルの分割サイズ（単位: バイト）
 diagnostics_bytes = 10485760
 access_bytes = 10485760
 events_bytes = 67108864
-files = 10
-runs = 10
+
+# 診断ログ・アクセスログの自動保持上限
+files = 10  # 1 回の起動あたりに保持する最大ファイル数（書き込み中を含む）
+runs = 10   # 診断ログ・アクセスログを保持する過去の終了済み起動回数
