@@ -8,7 +8,7 @@ IOTA は単一の Windows コンソールプロセス内で、Tokio ランタイ
 
 | 領域 | 主なモジュール | 所有者・実行コンテキスト | 守るべき性質 |
 |---|---|---|---|
-| 起動・終了監督 | [src/main.rs](../src/main.rs)、[src/shutdown.rs](../src/shutdown.rs) | メインスレッド + 監視スレッド（`Watchdog`） | 入力解除を最優先し、ランタイム破棄まで全体期限 `shutdown_us` を監視する |
+| 起動・終了制御 | [src/main.rs](../src/main.rs)、[src/shutdown.rs](../src/shutdown.rs) | メインスレッド + 監視スレッド（`Watchdog`） | 入力解除を最優先し、ランタイム破棄まで全体期限 `shutdown_us` を監視する |
 | HTTP / MCP 経路 | [src/api.rs](../src/api.rs)、[src/mcp.rs](../src/mcp.rs)、[src/socket.rs](../src/socket.rs) | Tokio タスク | 両経路が `Arc<Server>` を共有し、MCP から HTTP へ折り返さない |
 | 共通操作・観測 | [src/operations.rs](../src/operations.rs)、[src/observation.rs](../src/observation.rs) | Tokio タスク（変換のみ `spawn_blocking`） | 引数検証・エラー分類・観測記録を HTTP と MCP で揃える |
 | 入力実行 | [src/input.rs](../src/input.rs)、[src/input/worker.rs](../src/input/worker.rs)、[src/input/wait.rs](../src/input/wait.rs) | 専用の入力 OS スレッド（1 本） | シリアルポート・押下状態・予約キューを単一スレッドが所有する |
@@ -24,18 +24,20 @@ IOTA は単一の Windows コンソールプロセス内で、Tokio ランタイ
 
 1. **設定検証**: `Config::load` で TOML 全体（型・範囲・整合性）を検証し、不正があればポート待受や機器接続より前に終了コード `1` で終了します（[src/config.rs](../src/config.rs)）。
 2. **終了通知と待受の準備**: Tokio ランタイムを起動し、`Ctrl+C` / `Ctrl+Break` の両シグナルを機器接続より先に登録します（[src/shutdown.rs](../src/shutdown.rs)）。続いて `127.0.0.1:<port>` をバインドします。
-3. **共有状態の構築**: 記録スレッド（`Log::start`）と入力スレッド（`Input::start`）を起動します。`Input::start` は通常操作用の `Input` と、終了依頼専用の `InputWorker` を分けて返します。HTTP / MCP で共有する `App`（`Arc<Server>`）には `Input` のみを渡し、`InputWorker` は監督タスク（`supervise`）だけが所有します。
-4. **起動時自動接続と待受開始**: `serve` タスク内で設定済み機器への接続（`connect`）を 1 回だけ試みたあと、`axum::serve` で待受を開始します。機器接続に失敗してもサーバーは起動を続けます。自動接続中に終了通知が届いた場合は `closing` トークンで中断し、待受に入らず終了します。
+3. **共有状態の構築**: 記録スレッド（`Log::start`）と入力スレッド（`Input::start`）を起動します。`Input::start` は通常操作用の `Input` と、終了依頼専用の `InputWorker` を分けて返します。HTTP / MCP で共有する `App`（`Arc<Server>`）には `Input` のみを渡し、`InputWorker` は終了制御タスク（`supervise`）だけが所有します。
+4. **起動時自動接続と待受開始**: `serve` タスク内で設定ファイルに指定された機器への接続（`connect`）を 1 回だけ試みたあと、`axum::serve` で待受を開始します。機器接続に失敗してもサーバーは起動を続けます。自動接続中に終了通知が届いた場合は `closing` トークンで中断し、待受に入らず終了します。
 
 ### 終了順序と期限監視
 
-終了通知または HTTP サーバーの予期しない終了を検知すると、`supervise`（[src/main.rs](../src/main.rs)）は `shutdown_us` を期限として `Watchdog`（[src/shutdown.rs](../src/shutdown.rs)）を起動し、次の順序で回収します。
+終了通知または HTTP サーバーの予期しない終了を検知すると、`supervise`（[src/main.rs](../src/main.rs)）は `shutdown_us` を期限として `Watchdog`（[src/shutdown.rs](../src/shutdown.rs)）を起動し、次の順序で終了処理を進めます。
 
-1. **`Stage::Input`**: `InputWorker::begin_shutdown(self)` が共有フラグを立て、イベントで入力スレッドを起こします。同時に `closing` トークンをキャンセルして新規要求の受付を閉じます。入力スレッドは未処理の予約を理由 `shutdown` で取り消し、ニュートラル送信とポート切断を行います。
+1. **`Stage::Input`**: `InputWorker::begin_shutdown(self)` が共有フラグを立て、イベントで入力スレッドを起こします。同時に `closing` トークンをキャンセルして新規要求の受付を閉じます。入力スレッドは未処理の予約を理由 `shutdown` で取り消し、全解除フレームの送信とポート切断を行います。
 2. **`Stage::Media`**: `Media::shutdown_all` が接続枠を回収して全 `Track` を閉じ、監視タスクの追加を止めたうえで、起動中だった全物理接続の解放完了を待ちます。1 つの取得元が失敗しても残りの解放と監視終了まで待ち続けます。
 3. **`Stage::Requests`**: 機器解放後に残った期限の半分を `drain_http` の猶予時間とし、処理中の HTTP / MCP 応答の完了を待ちます。猶予を超過した場合は `abort_io` トークンをキャンセルし、ソケット層（[src/socket.rs](../src/socket.rs)）で残存接続の読み書きを強制中断してログ保存の時間を確保します。
-4. **`Stage::Logs`**: 終了ログを出してから `App`（`Arc<Server>`）を破棄します。これにより最後の `mpsc::Sender` が閉じ、記録スレッドがキュー残量を書き切って終了します（記録ディレクトリの作成に成功していれば `.finished` 印を作成します）。`log::finish` は `spawn_blocking` 上で記録スレッドを `join` します。
-5. **`Stage::Runtime`**: Tokio ランタイムを破棄します。戻らないブロッキングタスクが残っている場合も、独立した OS スレッド上の `Watchdog` が期限超過を検出し、現在の `Stage` を stderr へ出力して終了コード `2` でプロセスを終了します。
+4. **`Stage::Logs`**: 終了ログを出してから `App`（`Arc<Server>`）を破棄します。これにより最後の `mpsc::Sender` が閉じ、記録スレッドがキュー残量を書き切って終了します。記録ディレクトリの作成に成功していれば `.finished` 印を作成します。`log::finish` は `spawn_blocking` 上で記録スレッドを `join` します。
+5. **`Stage::Runtime`**: Tokio ランタイムを破棄します。
+
+いずれの工程でも全体期限 `shutdown_us` を超過すると、独立した OS スレッド上の `Watchdog` が現在の `Stage` を stderr へ出力し、終了コード `2` でプロセスを終了します。ランタイム破棄時に戻らないブロッキングタスクが残っている場合も、この監視によって確実に終了させます。
 
 ## HTTP・MCP 経路と外部契約の境界
 
@@ -50,12 +52,12 @@ IOTA は単一の Windows コンソールプロセス内で、Tokio ランタイ
 
 HTTP・MCP ともに、外部の生 JSON を共通の検証経路に通してから内部処理へ渡します。
 
-入力操作は [`ids::check_instance`](../src/ids.rs) で起動を照合します。操作列は `Request::prepare` の末尾、照会と個別取消は予約 ID の解決前、一括取消と全停止は入力スレッドへの送付前に判定します。起動 ID はプロセス内で不変で、予約や履歴も同じプロセス内で完結します。このため予約ごとに ID を複製せず、HTTP の応答と MCP の `_meta` を組み立てるときに `ids::instance()` を参照します。
-
-- **厳密なオブジェクト検証**: `serde` 既定のデシリアライズは `Option<T>` に対する明示 `null` や位置引数を許し、また `rmcp` の `Parameters<T>` や `#[serde(flatten)]` は型エラー時のフィールド位置を失います。これを避けるため、[src/error.rs](../src/error.rs) の `object` で明示 `null` を拒否し、`serde_path_to_error` を使う `decode` で JSON Pointer 付きの `Error` に変換します。
-- **HTTP の抽出器**（[src/api/extract.rs](../src/api/extract.rs)）: `POST` はクエリ文字列を禁止し、`Content-Type` を `application/json` に限定します。本文読込中は `closing` を監視します。`FrameRequest` は `format` を先に取り出してから `Observe` を検証することで、`pointer` を保持しています。
-- **MCP の抽出器**（[src/mcp/arguments.rs](../src/mcp/arguments.rs)）: `FromContextPart` を独自実装し、`Args<T>`・`Dispatch`・`WithImage<T>` で HTTP と同じ検証を通します。引数抽出失敗も実行時失敗も [src/mcp.rs](../src/mcp.rs) の `call_tool` で同じ `Problem` 表現へ揃え、エラー時は `structured_content` を空にして先頭テキストへ `Problem` JSON のみを返します（受理後の入力失敗など詳細結果を返す `act_and_observe` は除く）。
+- **厳密なオブジェクト検証**: `serde` 既定のデシリアライズは `Option<T>` に対する明示 `null` や JSON 配列による順序指定でのデシリアライズを許し、また `rmcp` の `Parameters<T>` や `#[serde(flatten)]` は型エラー時のフィールドパス（JSON Pointer）を失います。これを避けるため、[src/error.rs](../src/error.rs) の `object` で明示 `null` を拒否し、`serde_path_to_error` を使う `decode` で JSON Pointer 付きの `Error` に変換します。
+- **HTTP の抽出器**（[src/api/extract.rs](../src/api/extract.rs)）: `POST` はクエリ文字列を禁止し、`Content-Type` を `application/json` に限定します。本文読込中は `closing` を監視します。`FrameRequest` は `#[serde(flatten)]` を使わず `format` を先に取り出してから `Observe` を検証することで、`pointer` を保持しています。
+- **MCP の抽出器**（[src/mcp/arguments.rs](../src/mcp/arguments.rs)）: `FromContextPart` を独自実装し、`Args<T>`・`Dispatch`・`WithImage<T>` で HTTP と同じ検証を通します。引数抽出失敗も実行時失敗も [src/mcp.rs](../src/mcp.rs) の `call_tool` で同じ `Problem` 表現へ揃え、エラー時は `structured_content` を空にして先頭テキストへ `Problem` JSON のみを返します。ただし、受理後の入力失敗など詳細結果を返す `act_and_observe` は除きます。
 - **エラー分類の統一**: [src/error.rs](../src/error.rs) の `Code` が HTTP ステータス・`urn:iota:<code>`・日本語タイトルを一元管理します。HTTP は `IntoResponse` で `application/problem+json` を返すと同時に `Response` の extensions へ `Error` を載せ、ミドルウェア側で本文を読み直さずに診断ログへ記録します。
+
+入力操作は [`ids::check_instance`](../src/ids.rs) で起動 ID を照合します。操作列は `Request::prepare` の末尾、照会と個別取消は要求 ID の解決前、一括取消と全停止は入力スレッドへの送信前に判定します。起動 ID はプロセス内で不変であり、予約や履歴も同じプロセス内で完結します。このため予約ごとに ID を複製せず、HTTP の応答と MCP の `_meta` を組み立てるときに `ids::instance()` を参照します。
 
 ### 契約定義の生成と照合
 
@@ -77,7 +79,8 @@ HTTP・MCP ともに、外部の生 JSON を共通の検証経路に通してか
 
 - **高分解能待機**: [src/input/wait.rs](../src/input/wait.rs) は Windows の自動リセットイベント（新着要求・終了通知）と `CREATE_WAITABLE_TIMER_HIGH_RESOLUTION` タイマーを `WaitForMultipleObjects` で同時に待ちます。タイマーの相対時間は待機直前の QPC から計算し、起床後の送信可否は必ず QPC を読み直して判定するため、予定時刻より早く送信しません。
 - **予約キューの順序**: `BTreeMap<(i64, u64, usize), Command>` のキーを `(予定時刻, 受付連番, 要求内展開順)` とすることで、予定時刻順・同時刻の受付順・展開順を一意に保証します。
-- **保持・解除・停止・異常**: 状態はコントローラー全体で 1 つです。`hold_us` は展開時に解除命令を追加するだけで、現在状態に期限を持ちません。`stop` は結果通知より先にニュートラル送信を行い、全予約を取り消します（接続は維持）。送信失敗（`write_failed`）では、失敗を起こした要求と既に一部送信済みの他要求が `failed`、未開始の要求が `cancelled` になります。250 ms ごとの生存確認異常（`device_lost`）では、一部送信済みを含む未完了の要求をすべて `cancelled` とします。いずれの場合も 1 回だけニュートラル送信を試みてポートを切断します。
+- **保持・解除・停止**: 状態はコントローラー全体で 1 つです。`hold_us` は展開時に解除命令を追加するだけで、現在状態に期限を持ちません。`stop` は結果通知より先に全解除フレームの送信を行い、全予約を取り消します。接続は維持します。
+- **送信失敗と生存確認異常**: 送信失敗（`write_failed`）では、失敗を起こした要求とすでに一部送信済みの他要求が `failed`、未開始の要求が `cancelled` になります。250 ms ごとの生存確認異常（`device_lost`）では、一部送信済みを含む未完了の要求をすべて `cancelled` とします。いずれの場合も 1 回だけ全解除フレームの送信を試みてポートを切断します。
 
 ### 操作受付と実行完了の分離、途中撮影と取消
 
@@ -94,7 +97,7 @@ HTTP・MCP ともに、外部の生 JSON を共通の検証経路に通してか
 
 [src/media.rs](../src/media.rs) の `Slots`（`Mutex` 保護）が映像・音声の 2 系統の接続枠を管理し、[src/media/source.rs](../src/media/source.rs) の `Source`（物理接続）と [src/media/track.rs](../src/media/track.rs) の `Track`（1 世代の配信）に責務を分けます。
 
-- **予約と共有判定**: 接続予約（`Slots::reserve`）はロック下で両系統を確認します。同一識別子の Ponkan が他方の系統で稼働中（かつ未終了）なら既存の `Source` に新しい `Track` をぶら下げ（`Source::attach`）、取得スレッドは増やしません。`mock` や一般機器は識別子が同じでも共有しません。
+- **予約と共有判定**: 接続予約（`Slots::reserve`）はロック下で両系統を確認します。同一識別子の Ponkan が他方の系統で稼働中かつ未終了であれば、既存の `Source` に新しい `Track` を追加し（`Source::attach`）、取得スレッドは増やしません。`mock` や一般機器は識別子が同じでも共有しません。
 - **系統の独立性**: 映像・音声・入力はそれぞれ独立した論理状態（入力の `Scheduler` と映像・音声の各 `Track`）を持ちます。通常機器では物理的な取得スレッドも系統ごとに独立していますが、同一 Ponkan を映像・音声で併用する場合は 1 本の取得スレッド（`Source`）を共有します。片側の取得途絶や明示切断で他方の系統を止めず、Ponkan の片系統だけを切断した場合はその `Track` を閉じて即座に切断完了を返し、他方が使う物理接続を維持します。ただし共通の USB 取得処理が異常終了したときは両系統の `Track` を閉じます。
 - **解放待ちと再接続保護**: 最後の利用系統を切断するときだけ、対象セッションに解放期限 `release_by`（`timeout_us`）を記録し、取得スレッドの終了通知（`watch`）を待ちます。重複切断は同じ期限と結果を共有します。期限超過時は `release_timeout` を返しますが、取得スレッドが実際に機器を手放すまで `Source::releasing()` が真のままとなり、同じ系統・同じ Ponkan への再接続を `device_releasing` で防ぎます。
 - **機器列挙の共有**: [src/listing.rs](../src/listing.rs) は系統ごとに進行中の列挙スレッドの `watch::Receiver` を保持し、複数要求やタイムアウト後の再要求で OS 列挙を多重起動しません。映像・音声の列挙スレッドは `Weak<Log>` のみを持ち、OS 呼び出しが長引いてもサーバー終了時のログ回収を妨げません。
@@ -122,7 +125,7 @@ Windows API（Media Foundation・WASAPI・COM・D3XX）の呼び出しは、[src
 [src/media/track.rs](../src/media/track.rs) の `Track` は、1 回の接続世代（`generation`）に紐づく形式とバッファを保持します。切断・取得途絶・異常時に `Track::close` が `Buffer` を丸ごと破棄し、`changed` チャネルで待機中の静止画観測・ストリーム配信・接続完了待ちを終了させ、`stopped`（`Notify`）で途絶監視タスク（`watch_timeout`）へ終了を通知します。再接続は新しい `Track` と `generation` を作るため、古い受信者が次世代のデータを受け取ることはありません。
 
 - **映像バッファ**: 最新 1 枚の `Frame`（`Bytes`）と単調増加の内部連番のみを保持します。配信側は自分のカーソルより新しい連番があるときだけ最新 1 枚を `yield` し、中間フレームを蓄積しません。
-- **音声バッファ**: 全受信者で共有する `VecDeque<(u64, Bytes)>` に先頭バイト位置付きでパケットを積み、`Pcm::capacity`（[src/media/pcm.rs](../src/media/pcm.rs)：`audio_buffer_us × rate / 1_000_000` をサンプル組単位で計算、最小 1 組）を超えた古いバイトから `Bytes::slice` で先頭を切り落とします。受信者は各自のバイト位置カーソルを持ち、追い抜かれた遅い受信者だけが最古の残存位置へ進みます。
+- **音声バッファ**: 全受信者で共有する `VecDeque<(u64, Bytes)>` に先頭バイト位置付きでパケットを積み、`Pcm::capacity`（[src/media/pcm.rs](../src/media/pcm.rs)：`audio_buffer_us × rate / 1_000_000` をサンプル組単位で計算、最小 1 組）を超えた古いバイトから `Bytes::slice` で先頭を切り落とします。受信者は各自のバイト位置カーソルを持ち、バッファの破棄位置に追い抜かれた遅い受信者だけが最古の残存位置へ進みます。
 
 ### 遅い受信と書き込み停滞の区別
 
@@ -133,9 +136,9 @@ Windows API（Media Foundation・WASAPI・COM・D3XX）の呼び出しは、[src
 
 `tower-http` のタイムアウト層や `axum` の `tap_io` ではなくソケット層を独自実装している理由は 2 つあります。第 1 に、上位の本文タイムアウトでは「取得元から次のフレームが来ない時間（取得途絶）」と「クライアントの受信停滞（TCP 書き込み待ち）」を区別できないためです。第 2 に、HTTP チャンク応答で Hyper が使うベクタ書き込み（`is_write_vectored` / `poll_write_vectored`）をそのまま `TcpStream` へ転送し、コピーとシステムコール回数を抑えるためです。また、映像 1 枚は分割せず 1 回の `yield` で渡すことで、通常負荷での CPU 負荷と配信遅延を抑えています。
 
-### 操作記録と診断ログの責務
+### 活動記録と診断ログの責務
 
-[src/log.rs](../src/log.rs) と [src/log/writer.rs](../src/log/writer.rs) は、診断ログ・アクセスログ・活動記録・画像保存を単一の非同期チャネル（`mpsc::channel`、上限なし）と専用書き込みスレッドで処理します。最初の記録を受け取ると、記録スレッドはさらに `stderr` 出力専用の別スレッドとチャネルを起動し、コンソール出力のパイプが停滞してもファイル保存や失敗状態の更新を妨げない構成にしています。
+[src/log.rs](../src/log.rs) と [src/log/writer.rs](../src/log/writer.rs) は、診断ログ・アクセスログ・活動記録・画像保存を単一の非同期チャネル（`mpsc::channel`、上限なし）と専用書き込みスレッドで処理します。最初の記録を受け取ると、記録スレッドはさらに `stderr` 出力専用のチャネルを作成して別スレッドを起動し、コンソール出力のパイプが停滞してもファイル保存や失敗状態の更新を妨げない構成にしています。
 
 - **応答経路からの分離**: 各機能は確定した事実を型付きの `Record` としてキューへ渡すだけで、JSONL への直列化、RAW 静止画の PNG 変換、ファイル I/O、ローテーションはすべて記録スレッド側で行います。診断レベルが無効なときはメッセージ文字列の組み立てを省き、必要な外部 ID 生成も `std::fmt::from_fn` で遅延させています。
 - **障害の隔離**: 出力先（`diagnostics` / `access` / `events` / `images` / `stderr`）ごとに失敗状態を独立管理し、ある出力先が書き込みに失敗してもその出力先だけを停止して `recording_errors` に記録し、ゲーム I/O と他の記録を継続します。
