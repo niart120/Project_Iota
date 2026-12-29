@@ -1,0 +1,81 @@
+# 開発・ビルドガイド
+
+IOTA サーバー本体をソースからビルドし、品質検査、契約定義の更新、配布物の梱包・検証、模擬負荷試験を行うためのガイドです。
+
+## 開発環境とワークスペース構成
+
+リポジトリ直下でコマンドを実行します。開発には次のツールが必要です。
+
+- Rust stable ツールチェーン: 2024 edition、`x86_64-pc-windows-msvc` ターゲット
+- MSVC リンカーと Windows SDK: Visual Studio Build Tools などで導入
+- Node.js と npm: GitHub Pages 用の API リファレンス HTML をローカルで生成する場合のみ必要
+
+Cargo ワークスペースは製品本体 `iota-gameio` と開発ツール `xtask` で構成し、`Cargo.lock` を共有します。通常の `cargo build` と `cargo test` は製品本体だけを対象にします。`.cargo/config.toml` に `cargo xtask` と `cargo soak` のエイリアス、および Windows 向け CRT 静的リンク設定を定義しています。
+
+## ビルドと品質検査
+
+```powershell
+# ビルド・CLI 確認
+cargo build --locked --target x86_64-pc-windows-msvc
+cargo run --locked -- --help
+cargo run --locked -- --version
+
+# 書式・静的解析・テスト
+cargo fmt --all -- --check
+cargo clippy --locked --workspace --all-targets -- -D warnings
+cargo test --locked
+```
+
+`main` 宛てのプルリクエストでは、[CI](.github/workflows/ci.yml) が Windows x64 で上記の書式・静的解析・テストを自動実行します。配布物の生成・検査と模擬負荷試験は別途実行します。
+
+## 契約定義と API リファレンスの更新
+
+HTTP API や MCP ツールの定義を変更した場合は、機器接続不要の `export_contract` で [docs/openapi.json](docs/openapi.json) と [docs/mcp-tools.json](docs/mcp-tools.json) を再生成します。
+
+```powershell
+cargo test --locked export_contract -- --ignored
+```
+
+生成した差分を確認したうえで、通常の `cargo test --locked` を実行して実装と生成物の一致検査を通してください。
+
+GitHub Pages で公開する Redoc ベースの API リファレンス HTML をローカルで確認する場合は、`scripts/docs/` でビルドします。生成物は `target/site/` に出力されます。
+
+```powershell
+npm --prefix scripts/docs ci
+npm --prefix scripts/docs run build
+```
+
+## 配布 ZIP の作成・検査と模擬負荷試験
+
+```powershell
+# 配布 ZIP とチェックサムの作成。既定の出力先は dist/
+cargo xtask package
+$version = ((cargo metadata --locked --no-deps --format-version 1 | ConvertFrom-Json).packages | Where-Object name -eq 'iota-gameio').version
+$zip = "dist/iota-v$version-windows-x64.zip"
+
+# 配布 ZIP の展開・起動・模擬機器による HTTP / MCP 検査
+cargo xtask verify $zip
+
+# 性能に影響する変更時の模擬負荷試験。新規出力先に 150 秒間実行
+cargo soak $zip target/preflight 150
+```
+
+### `cargo xtask package`
+
+製品を release ビルドし、`dist/` 配下に `iota-v<version>-windows-x64.zip` と `.zip.sha256` を作成します。ファイル名のバージョンはルート `Cargo.toml` の `iota-gameio` に従います。どちらかのファイルがすでにある場合は上書きせず終了するため、同じバージョンを再梱包するときは `cargo xtask package target/candidate` のように別の出力先を指定してください。
+
+### `cargo xtask verify`
+
+指定した ZIP 内の EXE を一時ディレクトリに展開して実行し、模擬機器を使って HTTP API と MCP の基本動作を検証します。自分で作成した信頼できる ZIP と、その隣の `.zip.sha256` を使用してください。既定ポート `10740` と設定例のポートを空け、`Ctrl+Break` を送れる Windows コンソールから実行します。実機の列挙・接続は行いません。検査範囲と追加試験の選び方は [配布時の検証](docs/acceptance-plan.md#完成後の配布時の検証) を参照してください。
+
+### `cargo soak`
+
+性能に影響する変更時に使います。`cargo xtask verify` と同じ ZIP とチェックサムを使い、測定側を release ビルドして指定秒数の並行負荷をかけます。出力先は試行ごとに新しくしてください。測定条件と記録の読み方は [連続運転の設計](docs/acceptance-plan.md#連続運転の設計) を参照してください。
+
+## 変更とプルリクエストの進め方
+
+- 明示的な指示がない限り作業ブランチで変更します。コミットメッセージは `type(scope): 日本語の要約` の形式で、末尾に句点を付けません。
+- HTTP API や MCP ツールを変更する場合は、[互換性とバージョン](docs/client.md#互換性とバージョン) に従って変更を分類し、破壊的変更の理由・影響・移行方法を PR に記載します。
+- 機器なしで再現できる不具合は挙動を検査する回帰テストで押さえ、変更した契約に対応する文書・設定例・テストを揃えます。
+- 変更に応じた追加試験と PR への記録内容は [完成後の配布時の検証](docs/acceptance-plan.md#完成後の配布時の検証) を参照してください。
+- 要求・設計・受入条件は [README のドキュメント一覧](README.md#ドキュメント)、AI エージェント向けの開発ガイドラインとリリース時の版更新手順は [AGENTS.md](AGENTS.md) を参照してください。

@@ -71,7 +71,7 @@ async fn video_connect(
 
 /// 映像の取得と配信を停止する
 ///
-/// 映像の取得と連続配信を終了する。同じ Ponkan で音声側が取得中であれば機器の接続を維持する。
+/// 映像の取得と連続配信を終了する。同じ Ponkan で音声側が取得中であれば機器の接続を維持する。未接続時や異常時でも成功し、直前の異常状態と `error` を解消する。
 /// 成功時は切断処理を行った世代の未接続状態を返すため、並行して再接続された可能性がある場合は `/video/status` で最新状態を確認する。解放待ちで取得側が失敗した場合は `device_error`、待機期限を超えた場合は `release_timeout` を返す。
 #[utoipa::path(post, path = "/video/disconnect", tag = "video", operation_id = "video_disconnect",
     request_body(content = ref(schema::<Empty>()), example = json!({})),
@@ -168,7 +168,7 @@ async fn audio_connect(
 
 /// 音声の取得と配信を停止する
 ///
-/// 音声の取得と連続配信を終了する。同じ Ponkan で映像側が取得中であれば機器の接続を維持する。
+/// 音声の取得と連続配信を終了する。同じ Ponkan で映像側が取得中であれば機器の接続を維持する。未接続時や異常時でも成功し、直前の異常状態と `error` を解消する。
 /// 成功時は切断処理を行った世代の未接続状態を返すため、並行して再接続された可能性がある場合は `/audio/status` で最新状態を確認する。解放待ちで取得側が失敗した場合は `device_error`、待機期限を超えた場合は `release_timeout` を返す。
 #[utoipa::path(post, path = "/audio/disconnect", tag = "audio", operation_id = "audio_disconnect",
     request_body(content = ref(schema::<Empty>()), example = json!({})),
