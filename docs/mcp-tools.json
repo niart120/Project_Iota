@@ -6,7 +6,7 @@
       "openWorldHint": true,
       "readOnlyHint": false
     },
-    "description": "短い操作を同期実行し、終了を確認してから最新画像を撮る。途中撮影なしの正常完了は画像だけを返す。詳細結果がある場合は isError が false でも input.status と input.sent を確認する。途中取消では解除予約も消えるため status で押下を確認する。新しいフレームは待たない。画面が変わらなくても同じ操作を繰り返さず、まず observe で確認する。途中撮影は capture_offsets_us に開始予定からの経過時間を重複なく昇順で指定する。自動解除を含む最後の送信予定より前に限る。入力取消・失敗時は未着手の途中枠を飛ばし、最終撮影を試みる。欠落した枠は captures で示す。撮影失敗でも操作は継続する。応答が途切れても自動再送しない。長い操作や途中で取り消したい操作には dispatch を使う。\ncommands は空でない操作列。各行は patch（差分）か replace（全置換）の一方。A を100ms押す例 {\"commands\":[{\"patch\":{\"press\":[\"A\"]},\"hold_us\":100000}]}。同時押しで保持時間が同じなら一つの press にまとめる。保持時間が違う場合は同時刻の別行にして順に送る。{\"patch\":{\"release\":[\"A\"],\"press\":[\"B\"]}} で A を離し B を押す。同じ行で同じボタンを重複指定しない。{\"replace\":{\"buttons\":[\"X\"]}} は X だけを押し、{\"replace\":{}} は全解除。予約は残る。\n時刻・時間は整数マイクロ秒。小数点・指数は使わずゼロは 0。相対列では start_us（省略時は受付時刻）からの offset_us を各行に指定する。省略は 0、前の命令からの待ち時間ではない。絶対列では全行に clock と同じ QPC の at_us を指定し、offset_us を使わない。開始は最小の at_us。start_us でそれ以前の時刻にもできる。過去の予定はすぐ実行する。\nhold_us はその行の予定時刻からの保持時間。押下、中心以外の方向・スティック、接触だけを一度に解除する。解除だけの行には付けない。途中で押し直しても解除される。省略すると上書きまで保持する。sent と total は自動解除を含む送信命令数。\nleft/right は [x,y] 各 -100～100、右と下が正。touch は下画面左上から [0～319,0～239]、[] で離す。対応ボタンとタッチの有無は status の input.capabilities で確認。未対応の指定は列全体を送信前に拒否する。command_limit_exceeded は自動解除を含めて列を短くする。queue_full は予約の空きを待ち、予定時刻を見直す。",
+    "description": "短い操作を同期実行し、終了を確認してから最新画像を撮る。途中撮影なしの正常完了かつ最終画像取得成功では画像だけを返し、それ以外は構造化結果（input と captures）も返す。構造化結果がある場合は isError が false でも input.status と input.sent を確認する。途中取消では解除予約も消えるため status で押下状態を確認する。操作終了後の新しい画像は待たないため、画面が変わらなくても同じ操作を繰り返さず、まず observe で確認する。途中撮影は capture_offsets_us に開始予定時刻からの経過時間を重複なく昇順で指定する。指定できるのは自動解除を含む最後の送信予定より前に限る。入力の取消・失敗時は未着手の途中枠を飛ばし、最終撮影を試みる。各撮影枠の成否と欠落理由は captures で示す。撮影失敗でも操作は継続する。応答が途切れても自動再送しない。長い操作や途中で取り消したい操作には dispatch を使う。\ncommands の規則:\n- 各行は patch（差分）か replace（全置換）の一方を指定する。例（A を 100 ms 押す）: {\"commands\":[{\"patch\":{\"press\":[\"A\"]},\"hold_us\":100000}]}。同時押しで保持時間が同じなら 1 つの press にまとめ、保持時間が違う場合は同時刻の別行にする。{\"replace\":{}} は全解除だが未実行の予約は残る。\n- 時刻・時間は小数点・指数・-0 を使わない整数マイクロ秒。列全体で相対時刻指定か絶対時刻指定のどちらか一方に統一する。相対時刻指定の offset_us は前の命令からの待ち時間ではなく開始予定時刻からの経過時間、絶対時刻指定の at_us は clock と同じ QPC 時刻を使う。すでに予定時刻を過ぎている命令は、送信順に従って速やかに送信する。\n- hold_us を指定すると、その行の予定時刻に hold_us を加えた時刻に自動解除を予約する。押下するボタン、中心以外の方向キー・スティック、接触中のタッチ（[0, 0] を含む）をまとめて解除する。解除だけの行には指定できない。途中で同じ入力を押し直しても先に登録した解除予約は残り、送信が遅れても後続の予定時刻は変わらない。省略時は別命令や stop で上書き・解除されるまで保持する。sent と total は自動解除を含む基本命令数。\n- 対応ボタンとタッチ可否は status の input.capabilities で確認する。未対応の指定は送信前に列全体を拒否する。command_limit_exceeded は自動解除を含めて列を短くし、queue_full は予約の空きを待って予定時刻を見直す。",
     "inputSchema": {
       "$defs": {
         "Button": {
@@ -34,6 +34,7 @@
           "additionalProperties": false,
           "properties": {
             "buttons": {
+              "description": "押下状態にするボタン名の配列。省略時は全ボタン解除。",
               "items": {
                 "$ref": "#/$defs/Button"
               },
@@ -41,6 +42,7 @@
               "uniqueItems": true
             },
             "dpad": {
+              "description": "方向キーの状態。省略時は CENTER。",
               "enum": [
                 "UP",
                 "UP_RIGHT",
@@ -55,6 +57,7 @@
               "type": "string"
             },
             "left": {
+              "description": "左スティック座標 [x, y]。各軸 -100～100 で、右と下が正。省略時は [0, 0]。",
               "items": {
                 "format": "int8",
                 "maximum": 100,
@@ -66,6 +69,7 @@
               "type": "array"
             },
             "right": {
+              "description": "右スティック座標 [x, y]。各軸 -100～100 で、右と下が正。省略時は [0, 0]。",
               "items": {
                 "format": "int8",
                 "maximum": 100,
@@ -110,7 +114,8 @@
                   ],
                   "type": "array"
                 }
-              ]
+              ],
+              "description": "タッチ座標 [x, y]。下画面左上を原点とし X は 0～319、Y は 0～239。[] で離す。省略時は非接触。"
             }
           },
           "type": "object"
@@ -165,6 +170,7 @@
           ],
           "properties": {
             "dpad": {
+              "description": "変更する方向キーの状態。",
               "enum": [
                 "UP",
                 "UP_RIGHT",
@@ -179,6 +185,7 @@
               "type": "string"
             },
             "left": {
+              "description": "変更する左スティック座標 [x, y]。各軸 -100～100 で、右と下が正、[0, 0] が中心。",
               "items": {
                 "format": "int8",
                 "maximum": 100,
@@ -190,6 +197,7 @@
               "type": "array"
             },
             "press": {
+              "description": "新たに押すボタン名の配列。",
               "items": {
                 "$ref": "#/$defs/Button"
               },
@@ -197,6 +205,7 @@
               "uniqueItems": true
             },
             "release": {
+              "description": "離すボタン名の配列。同じ行の press と重複不可。",
               "items": {
                 "$ref": "#/$defs/Button"
               },
@@ -204,6 +213,7 @@
               "uniqueItems": true
             },
             "right": {
+              "description": "変更する右スティック座標 [x, y]。各軸 -100～100 で、右と下が正、[0, 0] が中心。",
               "items": {
                 "format": "int8",
                 "maximum": 100,
@@ -248,7 +258,8 @@
                   ],
                   "type": "array"
                 }
-              ]
+              ],
+              "description": "変更するタッチ座標 [x, y]。下画面左上を原点とし X は 0～319、Y は 0～239。[] で離す。"
             }
           },
           "type": "object"
@@ -263,21 +274,21 @@
           },
           "properties": {
             "at_us": {
-              "description": "絶対 QPC 時刻（µs）。使う場合は全行に指定し、offset_us は省く。",
+              "description": "絶対時刻（QPC、マイクロ秒）。使う場合は全行に指定し、offset_us は省く。",
               "format": "int64",
               "maximum": 9223372036854775807,
               "minimum": 0,
               "type": "integer"
             },
             "hold_us": {
-              "description": "予定時刻からの保持時間。非中立の指定だけを解除する。",
+              "description": "予定時刻からの保持時間（マイクロ秒）。押下するボタン、中心以外の方向キー・スティック、接触中のタッチ（[0, 0] を含む）をまとめて解除する。解除だけの行には指定できない。",
               "format": "int64",
               "maximum": 9223372036854775807,
               "minimum": 1,
               "type": "integer"
             },
             "offset_us": {
-              "description": "開始予定からの経過時間（µs）。相対列で省略すると 0。",
+              "description": "開始予定時刻からの経過時間（マイクロ秒）。相対時刻指定で省略すると 0。",
               "format": "int64",
               "maximum": 9223372036854775807,
               "minimum": 0,
@@ -285,7 +296,7 @@
             },
             "patch": {
               "$ref": "#/$defs/Patch",
-              "description": "指定した要素だけを変更する。"
+              "description": "指定した要素だけを変更する差分指定。"
             }
           },
           "required": [
@@ -303,21 +314,21 @@
           },
           "properties": {
             "at_us": {
-              "description": "絶対 QPC 時刻（µs）。使う場合は全行に指定し、offset_us は省く。",
+              "description": "絶対時刻（QPC、マイクロ秒）。使う場合は全行に指定し、offset_us は省く。",
               "format": "int64",
               "maximum": 9223372036854775807,
               "minimum": 0,
               "type": "integer"
             },
             "hold_us": {
-              "description": "予定時刻からの保持時間。非中立の指定だけを解除する。",
+              "description": "予定時刻からの保持時間（マイクロ秒）。押下するボタン、中心以外の方向キー・スティック、接触中のタッチ（[0, 0] を含む）をまとめて解除する。解除だけの行には指定できない。",
               "format": "int64",
               "maximum": 9223372036854775807,
               "minimum": 1,
               "type": "integer"
             },
             "offset_us": {
-              "description": "開始予定からの経過時間（µs）。相対列で省略すると 0。",
+              "description": "開始予定時刻からの経過時間（マイクロ秒）。相対時刻指定で省略すると 0。",
               "format": "int64",
               "maximum": 9223372036854775807,
               "minimum": 0,
@@ -325,7 +336,7 @@
             },
             "replace": {
               "$ref": "#/$defs/Full",
-              "description": "省略した要素は中立に戻す。空オブジェクトで全解除。未実行の予約は残る。"
+              "description": "全要素を置き換える指定。省略した要素は中立に戻り、空オブジェクト {} で全解除になる。未実行の予約は残る。"
             }
           },
           "required": [
@@ -348,7 +359,7 @@
       "additionalProperties": false,
       "properties": {
         "capture_offsets_us": {
-          "description": "開始からの経過時間（µs）を重複なく昇順で指定。hold_us の自動解除を含む最後の送信予定より前に限る。最終画像を含め status.limits.max_captures 枚まで。",
+          "description": "開始予定時刻からの経過時間（マイクロ秒）を重複なく昇順で指定する。hold_us の自動解除を含む最後の送信予定より前に限る。最終画像を含めて status の limits.max_captures 枠まで。",
           "items": {
             "format": "int64",
             "maximum": 9223372036854775807,
@@ -359,7 +370,7 @@
           "uniqueItems": true
         },
         "commands": {
-          "description": "全行で at_us を指定するか全行で省略する。時刻が同じなら配列順。各行は patch か replace の一方だけ。",
+          "description": "操作命令の配列。全行で at_us を指定するか、全行で省略する。同時刻は配列順に実行する。各行は patch か replace のどちらか一方だけを指定する。",
           "items": {
             "$ref": "#/$defs/Row"
           },
@@ -367,26 +378,26 @@
           "type": "array"
         },
         "instance_id": {
-          "description": "status の instance_id と一致する起動でだけ実行する。省略時は照合しない。",
+          "description": "status の instance_id と一致する起動でのみ実行する。省略時は照合しない。",
           "minLength": 1,
           "type": "string"
         },
         "max_height": {
-          "description": "この観測だけの上限ピクセル数。省略した辺は status の mcp の既定値を使い、縦横比を保って縮小する。",
+          "description": "取得画像の上限高さ（ピクセル）。縦横比を保って縮小し、拡大しない。省略時は status の mcp.default_max_height を使う。",
           "format": "uint32",
           "maximum": 4294967295,
           "minimum": 1,
           "type": "integer"
         },
         "max_width": {
-          "description": "この観測だけの上限ピクセル数。省略した辺は status の mcp の既定値を使い、縦横比を保って縮小する。",
+          "description": "取得画像の上限幅（ピクセル）。縦横比を保って縮小し、拡大しない。省略時は status の mcp.default_max_width を使う。",
           "format": "uint32",
           "maximum": 4294967295,
           "minimum": 1,
           "type": "integer"
         },
         "start_us": {
-          "description": "開始予定の QPC 時刻（µs）。省略時は相対列なら受付時刻、絶対列なら最小の at_us。絶対列ではその最小値以前に限る。",
+          "description": "操作列の開始予定時刻（QPC、マイクロ秒）。省略時は相対時刻指定なら受付時刻、絶対時刻指定なら最小の at_us を使う。絶対時刻指定で明示する場合は最小の at_us 以前に限る。",
           "format": "int64",
           "maximum": 9223372036854775807,
           "minimum": 0,
@@ -407,18 +418,18 @@
       "openWorldHint": true,
       "readOnlyHint": false
     },
-    "description": "dispatch の request_id で未送信命令だけを取り消す。完了済みなら既存の結果を返す。status と sent で取消の成否と送信済み件数を確認する。解除の予約も取り消すため、ボタン、方向、スティック、タッチが残り得る。status の input.state で確認する。全解除には stop を使う。",
+    "description": "dispatch の request_id で未送信命令だけを取り消す。すでに終了済み（completed / cancelled / failed）なら保持中の結果を返す。応答の status と sent で取消結果と送信済み件数を確認する。解除予約も取り消すためボタン・方向・スティック・タッチが残り得る。現在の入力状態は status ツールの input.state で確認し、全解除には stop を使う。",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
       "properties": {
         "instance_id": {
-          "description": "status の instance_id と一致する起動でだけ実行する。省略時は照合しない。",
+          "description": "status の instance_id と一致する起動でのみ実行する。省略時は照合しない。",
           "minLength": 1,
           "type": "string"
         },
         "request_id": {
-          "description": "dispatch が返した request_id をそのまま渡す。再起動後は無効。",
+          "description": "dispatch が返した request_id をそのまま渡す。サーバー再起動後は無効になる。",
           "minLength": 1,
           "type": "string"
         }
@@ -444,7 +455,7 @@
         "Reason": {
           "properties": {
             "code": {
-              "description": "終了理由。未知の値でも status と sent から実行結果を判断する。",
+              "description": "終了理由コード。未知の値でも status と sent から実行結果を判断する。",
               "minLength": 1,
               "type": "string"
             },
@@ -512,7 +523,7 @@
       "additionalProperties": false,
       "properties": {
         "instance_id": {
-          "description": "status の instance_id と一致する起動でだけ実行する。省略時は照合しない。",
+          "description": "status の instance_id と一致する起動でのみ実行する。省略時は照合しない。",
           "minLength": 1,
           "type": "string"
         }
@@ -543,7 +554,7 @@
       "openWorldHint": false,
       "readOnlyHint": true
     },
-    "description": "この PC の単調増加時計 QPC の現在値 now_us を整数マイクロ秒で返す。start_us、at_us や after_us と同じ基準。日時ではない。",
+    "description": "この PC の単調増加時計 QPC の現在値 now_us を整数マイクロ秒で返す。start_us・at_us・after_us と同じ基準を使い、現実の日時とは関係しない。",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -555,9 +566,11 @@
       "properties": {
         "clock": {
           "const": "QPC",
+          "description": "時計の種類。Windows では常に QPC。",
           "type": "string"
         },
         "now_us": {
+          "description": "この PC の単調増加時計（QPC）の現在値（マイクロ秒）。",
           "format": "int64",
           "maximum": 9223372036854775807,
           "minimum": 0,
@@ -578,7 +591,7 @@
       "openWorldHint": true,
       "readOnlyHint": false
     },
-    "description": "未接続の系統を接続し、kind と接続状態を返す。入力は接続直後に全解除を送信するため、確認済みの port と protocol のみ指定する。baud_rate 省略時は 3ds が115200、他は9600。映像・音声は list_devices の device を渡す。模擬機器は設定で許可された場合のみ device に mock を指定。例は {\"kind\":\"input\",\"port\":\"COM8\",\"protocol\":\"ch552\"} と {\"kind\":\"video\",\"device\":\"mock\"}。例のポートを推測で使わない。接続先を変える場合は先に disconnect_device を使う。",
+    "description": "未接続の系統を接続し、kind と接続状態を返す。入力は接続直後に全解除フレームを送信するため、確認済みの port と protocol のみ指定する。baud_rate 省略時は 3ds が 115200、他は 9600。映像・音声は list_devices の device を渡す。模擬機器は起動設定で許可された場合のみ device に mock を指定する。例: {\"kind\":\"input\",\"port\":\"COM8\",\"protocol\":\"ch552\"}、{\"kind\":\"video\",\"device\":\"mock\"}。例のポートを推測で使わない。接続先を変える場合は先に disconnect_device を使う。",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -619,7 +632,7 @@
                   "type": "integer"
                 },
                 "port": {
-                  "description": "COM1～COM65535。先頭ゼロなし。",
+                  "description": "COM1～COM65535 のポート名。先頭ゼロは不可。",
                   "not": {
                     "pattern": "[^A-Z0-9]"
                   },
@@ -654,7 +667,7 @@
                   "type": "integer"
                 },
                 "port": {
-                  "description": "COM1～COM65535。先頭ゼロなし。",
+                  "description": "COM1～COM65535 のポート名。先頭ゼロは不可。",
                   "not": {
                     "pattern": "[^A-Z0-9]"
                   },
@@ -688,7 +701,7 @@
                   "type": "integer"
                 },
                 "port": {
-                  "description": "COM1～COM65535。先頭ゼロなし。",
+                  "description": "COM1～COM65535 のポート名。先頭ゼロは不可。",
                   "not": {
                     "pattern": "[^A-Z0-9]"
                   },
@@ -735,7 +748,7 @@
         {
           "properties": {
             "device": {
-              "description": "list の device をそのまま指定する。",
+              "description": "機器一覧の取得結果に含まれる device 識別子をそのまま指定する。",
               "minLength": 1,
               "type": "string"
             },
@@ -753,7 +766,7 @@
         {
           "properties": {
             "device": {
-              "description": "list の device をそのまま指定する。",
+              "description": "機器一覧の取得結果に含まれる device 識別子をそのまま指定する。",
               "minLength": 1,
               "type": "string"
             },
@@ -794,7 +807,7 @@
           "type": "string"
         },
         "port": {
-          "description": "COM1～COM65535。先頭ゼロなし。",
+          "description": "COM1～COM65535 のポート名。先頭ゼロは不可。",
           "not": {
             "pattern": "[^A-Z0-9]"
           },
@@ -866,7 +879,7 @@
               ]
             },
             "error": {
-              "description": "解放中も異常を保持する。failed では原因を確認してから明示的に再接続する。",
+              "description": "直近の異常内容。解放中も保持する。failed の場合は原因を確認してから明示的に再接続する。",
               "type": [
                 "string",
                 "null"
@@ -884,7 +897,7 @@
             },
             "status": {
               "$ref": "#/$defs/MediaStatus",
-              "description": "connected のときだけ format がある。connecting と releasing では処理完了を待つ。"
+              "description": "機器の接続状態。connected のときだけ format が入る。connecting と releasing では完了を待つ。"
             }
           },
           "required": [
@@ -981,7 +994,7 @@
               ]
             },
             "pending_commands": {
-              "description": "全要求の未送信基本命令数。",
+              "description": "全要求の未送信の基本命令数。",
               "format": "uint",
               "minimum": 0,
               "type": "integer"
@@ -1008,7 +1021,7 @@
                   "type": "null"
                 }
               ],
-              "description": "接続中の実効設定。切断後の input/connect に再利用できる。"
+              "description": "現在適用されている接続設定。同じ接続先へ再接続するときの引数として再利用できる。"
             }
           },
           "required": [
@@ -1035,7 +1048,7 @@
                   "type": "integer"
                 },
                 "port": {
-                  "description": "COM1～COM65535。先頭ゼロなし。",
+                  "description": "COM1～COM65535 のポート名。先頭ゼロは不可。",
                   "not": {
                     "pattern": "[^A-Z0-9]"
                   },
@@ -1071,7 +1084,7 @@
                   "type": "integer"
                 },
                 "port": {
-                  "description": "COM1～COM65535。先頭ゼロなし。",
+                  "description": "COM1～COM65535 のポート名。先頭ゼロは不可。",
                   "not": {
                     "pattern": "[^A-Z0-9]"
                   },
@@ -1106,7 +1119,7 @@
                   "type": "integer"
                 },
                 "port": {
-                  "description": "COM1～COM65535。先頭ゼロなし。",
+                  "description": "COM1～COM65535 のポート名。先頭ゼロは不可。",
                   "not": {
                     "pattern": "[^A-Z0-9]"
                   },
@@ -1156,6 +1169,7 @@
           "additionalProperties": false,
           "properties": {
             "buttons": {
+              "description": "現在押下中のボタン名一覧。",
               "items": {
                 "$ref": "#/$defs/Button"
               },
@@ -1163,6 +1177,7 @@
               "uniqueItems": true
             },
             "dpad": {
+              "description": "現在の方向キー状態。",
               "enum": [
                 "UP",
                 "UP_RIGHT",
@@ -1177,6 +1192,7 @@
               "type": "string"
             },
             "left": {
+              "description": "左スティック座標 [x, y]。各軸 -100～100 で、右と下が正、[0, 0] が中心。",
               "items": {
                 "format": "int8",
                 "maximum": 100,
@@ -1188,6 +1204,7 @@
               "type": "array"
             },
             "right": {
+              "description": "右スティック座標 [x, y]。各軸 -100～100 で、右と下が正、[0, 0] が中心。",
               "items": {
                 "format": "int8",
                 "maximum": 100,
@@ -1232,7 +1249,8 @@
                   ],
                   "type": "array"
                 }
-              ]
+              ],
+              "description": "タッチ座標 [x, y]。下画面左上を原点とし X は 0～319、Y は 0～239。[] は非接触。タッチ対応機器のみ出力。"
             }
           },
           "required": [
@@ -1267,7 +1285,7 @@
         "Video": {
           "properties": {
             "fps": {
-              "description": "公称 FPS。一定周期の送信は保証しない。",
+              "description": "公称フレームレート（FPS）。一定周期での送信は保証しない。",
               "exclusiveMinimum": 0,
               "format": "double",
               "type": "number"
@@ -1314,7 +1332,7 @@
               ]
             },
             "error": {
-              "description": "解放中も異常を保持する。failed では原因を確認してから明示的に再接続する。",
+              "description": "直近の異常内容。解放中も保持する。failed の場合は原因を確認してから明示的に再接続する。",
               "type": [
                 "string",
                 "null"
@@ -1332,7 +1350,7 @@
             },
             "status": {
               "$ref": "#/$defs/MediaStatus",
-              "description": "connected のときだけ format がある。connecting と releasing では処理完了を待つ。"
+              "description": "機器の接続状態。connected のときだけ format が入る。connecting と releasing では完了を待つ。"
             }
           },
           "required": [
@@ -1396,7 +1414,7 @@
       "openWorldHint": true,
       "readOnlyHint": false
     },
-    "description": "指定した系統を全クライアントから切断し、kind と切断後の状態を返す。未接続でも成功し、異常表示を消す。入力は全予約を取り消し全解除する。同じ入力先に戻すには切断前に status の input.target を控え、connect_device の kind と同じ階層に展開する。映像・音声の切断はその配信を終了するが、入力予約は残る。同じ Ponkan のもう一方が利用中なら取得を継続する。解放待ちが期限を超えた場合は状態を確認し、自動で再試行しない。",
+    "description": "指定した系統を全クライアントから切断し、kind と切断後の状態を返す。未接続でも成功し、異常状態と error を解消する。入力は全予約を取り消し全解除する。同じ入力先に戻すには切断前に status の input.target を控え、connect_device の kind と同じ階層に展開する。映像・音声の切断はその配信を終了するが、入力予約は残る。同じ Ponkan のもう一方が利用中なら機器の接続を維持する。解放待ちが期限を超えた場合は状態を確認し、自動で再試行しない。",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -1466,7 +1484,7 @@
               ]
             },
             "error": {
-              "description": "解放中も異常を保持する。failed では原因を確認してから明示的に再接続する。",
+              "description": "直近の異常内容。解放中も保持する。failed の場合は原因を確認してから明示的に再接続する。",
               "type": [
                 "string",
                 "null"
@@ -1484,7 +1502,7 @@
             },
             "status": {
               "$ref": "#/$defs/MediaStatus",
-              "description": "connected のときだけ format がある。connecting と releasing では処理完了を待つ。"
+              "description": "機器の接続状態。connected のときだけ format が入る。connecting と releasing では完了を待つ。"
             }
           },
           "required": [
@@ -1581,7 +1599,7 @@
               ]
             },
             "pending_commands": {
-              "description": "全要求の未送信基本命令数。",
+              "description": "全要求の未送信の基本命令数。",
               "format": "uint",
               "minimum": 0,
               "type": "integer"
@@ -1608,7 +1626,7 @@
                   "type": "null"
                 }
               ],
-              "description": "接続中の実効設定。切断後の input/connect に再利用できる。"
+              "description": "現在適用されている接続設定。同じ接続先へ再接続するときの引数として再利用できる。"
             }
           },
           "required": [
@@ -1635,7 +1653,7 @@
                   "type": "integer"
                 },
                 "port": {
-                  "description": "COM1～COM65535。先頭ゼロなし。",
+                  "description": "COM1～COM65535 のポート名。先頭ゼロは不可。",
                   "not": {
                     "pattern": "[^A-Z0-9]"
                   },
@@ -1671,7 +1689,7 @@
                   "type": "integer"
                 },
                 "port": {
-                  "description": "COM1～COM65535。先頭ゼロなし。",
+                  "description": "COM1～COM65535 のポート名。先頭ゼロは不可。",
                   "not": {
                     "pattern": "[^A-Z0-9]"
                   },
@@ -1706,7 +1724,7 @@
                   "type": "integer"
                 },
                 "port": {
-                  "description": "COM1～COM65535。先頭ゼロなし。",
+                  "description": "COM1～COM65535 のポート名。先頭ゼロは不可。",
                   "not": {
                     "pattern": "[^A-Z0-9]"
                   },
@@ -1756,6 +1774,7 @@
           "additionalProperties": false,
           "properties": {
             "buttons": {
+              "description": "現在押下中のボタン名一覧。",
               "items": {
                 "$ref": "#/$defs/Button"
               },
@@ -1763,6 +1782,7 @@
               "uniqueItems": true
             },
             "dpad": {
+              "description": "現在の方向キー状態。",
               "enum": [
                 "UP",
                 "UP_RIGHT",
@@ -1777,6 +1797,7 @@
               "type": "string"
             },
             "left": {
+              "description": "左スティック座標 [x, y]。各軸 -100～100 で、右と下が正、[0, 0] が中心。",
               "items": {
                 "format": "int8",
                 "maximum": 100,
@@ -1788,6 +1809,7 @@
               "type": "array"
             },
             "right": {
+              "description": "右スティック座標 [x, y]。各軸 -100～100 で、右と下が正、[0, 0] が中心。",
               "items": {
                 "format": "int8",
                 "maximum": 100,
@@ -1832,7 +1854,8 @@
                   ],
                   "type": "array"
                 }
-              ]
+              ],
+              "description": "タッチ座標 [x, y]。下画面左上を原点とし X は 0～319、Y は 0～239。[] は非接触。タッチ対応機器のみ出力。"
             }
           },
           "required": [
@@ -1867,7 +1890,7 @@
         "Video": {
           "properties": {
             "fps": {
-              "description": "公称 FPS。一定周期の送信は保証しない。",
+              "description": "公称フレームレート（FPS）。一定周期での送信は保証しない。",
               "exclusiveMinimum": 0,
               "format": "double",
               "type": "number"
@@ -1914,7 +1937,7 @@
               ]
             },
             "error": {
-              "description": "解放中も異常を保持する。failed では原因を確認してから明示的に再接続する。",
+              "description": "直近の異常内容。解放中も保持する。failed の場合は原因を確認してから明示的に再接続する。",
               "type": [
                 "string",
                 "null"
@@ -1932,7 +1955,7 @@
             },
             "status": {
               "$ref": "#/$defs/MediaStatus",
-              "description": "connected のときだけ format がある。connecting と releasing では処理完了を待つ。"
+              "description": "機器の接続状態。connected のときだけ format が入る。connecting と releasing では完了を待つ。"
             }
           },
           "required": [
@@ -1996,7 +2019,7 @@
       "openWorldHint": true,
       "readOnlyHint": false
     },
-    "description": "非同期で操作列を予約する。長時間の操作や個別取消が必要な場合に使う。受付時に返る request_id を保存し poll で結果を確認する。通信切断後も続く。個別の取消は cancel、全解除は stop。応答を失った場合は自動再送せず status で押下と予約数を確認する。\ncommands は空でない操作列。各行は patch（差分）か replace（全置換）の一方。A を100ms押す例 {\"commands\":[{\"patch\":{\"press\":[\"A\"]},\"hold_us\":100000}]}。同時押しで保持時間が同じなら一つの press にまとめる。保持時間が違う場合は同時刻の別行にして順に送る。{\"patch\":{\"release\":[\"A\"],\"press\":[\"B\"]}} で A を離し B を押す。同じ行で同じボタンを重複指定しない。{\"replace\":{\"buttons\":[\"X\"]}} は X だけを押し、{\"replace\":{}} は全解除。予約は残る。\n時刻・時間は整数マイクロ秒。小数点・指数は使わずゼロは 0。相対列では start_us（省略時は受付時刻）からの offset_us を各行に指定する。省略は 0、前の命令からの待ち時間ではない。絶対列では全行に clock と同じ QPC の at_us を指定し、offset_us を使わない。開始は最小の at_us。start_us でそれ以前の時刻にもできる。過去の予定はすぐ実行する。\nhold_us はその行の予定時刻からの保持時間。押下、中心以外の方向・スティック、接触だけを一度に解除する。解除だけの行には付けない。途中で押し直しても解除される。省略すると上書きまで保持する。sent と total は自動解除を含む送信命令数。\nleft/right は [x,y] 各 -100～100、右と下が正。touch は下画面左上から [0～319,0～239]、[] で離す。対応ボタンとタッチの有無は status の input.capabilities で確認。未対応の指定は列全体を送信前に拒否する。command_limit_exceeded は自動解除を含めて列を短くする。queue_full は予約の空きを待ち、予定時刻を見直す。",
+    "description": "非同期で操作列を予約する。長時間の操作や個別取消が必要な場合に使う。受付時に返る request_id を控え、poll で結果を確認する。通信切断後も予約は継続する。個別の取消には cancel、全解除には stop を使う。応答を失った場合は自動再送せず status で押下状態と未送信の基本命令数を確認する。\ncommands の規則:\n- 各行は patch（差分）か replace（全置換）の一方を指定する。例（A を 100 ms 押す）: {\"commands\":[{\"patch\":{\"press\":[\"A\"]},\"hold_us\":100000}]}。同時押しで保持時間が同じなら 1 つの press にまとめ、保持時間が違う場合は同時刻の別行にする。{\"replace\":{}} は全解除だが未実行の予約は残る。\n- 時刻・時間は小数点・指数・-0 を使わない整数マイクロ秒。列全体で相対時刻指定か絶対時刻指定のどちらか一方に統一する。相対時刻指定の offset_us は前の命令からの待ち時間ではなく開始予定時刻からの経過時間、絶対時刻指定の at_us は clock と同じ QPC 時刻を使う。すでに予定時刻を過ぎている命令は、送信順に従って速やかに送信する。\n- hold_us を指定すると、その行の予定時刻に hold_us を加えた時刻に自動解除を予約する。押下するボタン、中心以外の方向キー・スティック、接触中のタッチ（[0, 0] を含む）をまとめて解除する。解除だけの行には指定できない。途中で同じ入力を押し直しても先に登録した解除予約は残り、送信が遅れても後続の予定時刻は変わらない。省略時は別命令や stop で上書き・解除されるまで保持する。sent と total は自動解除を含む基本命令数。\n- 対応ボタンとタッチ可否は status の input.capabilities で確認する。未対応の指定は送信前に列全体を拒否する。command_limit_exceeded は自動解除を含めて列を短くし、queue_full は予約の空きを待って予定時刻を見直す。",
     "inputSchema": {
       "$defs": {
         "Button": {
@@ -2024,6 +2047,7 @@
           "additionalProperties": false,
           "properties": {
             "buttons": {
+              "description": "押下状態にするボタン名の配列。省略時は全ボタン解除。",
               "items": {
                 "$ref": "#/$defs/Button"
               },
@@ -2031,6 +2055,7 @@
               "uniqueItems": true
             },
             "dpad": {
+              "description": "方向キーの状態。省略時は CENTER。",
               "enum": [
                 "UP",
                 "UP_RIGHT",
@@ -2045,6 +2070,7 @@
               "type": "string"
             },
             "left": {
+              "description": "左スティック座標 [x, y]。各軸 -100～100 で、右と下が正。省略時は [0, 0]。",
               "items": {
                 "format": "int8",
                 "maximum": 100,
@@ -2056,6 +2082,7 @@
               "type": "array"
             },
             "right": {
+              "description": "右スティック座標 [x, y]。各軸 -100～100 で、右と下が正。省略時は [0, 0]。",
               "items": {
                 "format": "int8",
                 "maximum": 100,
@@ -2100,7 +2127,8 @@
                   ],
                   "type": "array"
                 }
-              ]
+              ],
+              "description": "タッチ座標 [x, y]。下画面左上を原点とし X は 0～319、Y は 0～239。[] で離す。省略時は非接触。"
             }
           },
           "type": "object"
@@ -2155,6 +2183,7 @@
           ],
           "properties": {
             "dpad": {
+              "description": "変更する方向キーの状態。",
               "enum": [
                 "UP",
                 "UP_RIGHT",
@@ -2169,6 +2198,7 @@
               "type": "string"
             },
             "left": {
+              "description": "変更する左スティック座標 [x, y]。各軸 -100～100 で、右と下が正、[0, 0] が中心。",
               "items": {
                 "format": "int8",
                 "maximum": 100,
@@ -2180,6 +2210,7 @@
               "type": "array"
             },
             "press": {
+              "description": "新たに押すボタン名の配列。",
               "items": {
                 "$ref": "#/$defs/Button"
               },
@@ -2187,6 +2218,7 @@
               "uniqueItems": true
             },
             "release": {
+              "description": "離すボタン名の配列。同じ行の press と重複不可。",
               "items": {
                 "$ref": "#/$defs/Button"
               },
@@ -2194,6 +2226,7 @@
               "uniqueItems": true
             },
             "right": {
+              "description": "変更する右スティック座標 [x, y]。各軸 -100～100 で、右と下が正、[0, 0] が中心。",
               "items": {
                 "format": "int8",
                 "maximum": 100,
@@ -2238,7 +2271,8 @@
                   ],
                   "type": "array"
                 }
-              ]
+              ],
+              "description": "変更するタッチ座標 [x, y]。下画面左上を原点とし X は 0～319、Y は 0～239。[] で離す。"
             }
           },
           "type": "object"
@@ -2253,21 +2287,21 @@
           },
           "properties": {
             "at_us": {
-              "description": "絶対 QPC 時刻（µs）。使う場合は全行に指定し、offset_us は省く。",
+              "description": "絶対時刻（QPC、マイクロ秒）。使う場合は全行に指定し、offset_us は省く。",
               "format": "int64",
               "maximum": 9223372036854775807,
               "minimum": 0,
               "type": "integer"
             },
             "hold_us": {
-              "description": "予定時刻からの保持時間。非中立の指定だけを解除する。",
+              "description": "予定時刻からの保持時間（マイクロ秒）。押下するボタン、中心以外の方向キー・スティック、接触中のタッチ（[0, 0] を含む）をまとめて解除する。解除だけの行には指定できない。",
               "format": "int64",
               "maximum": 9223372036854775807,
               "minimum": 1,
               "type": "integer"
             },
             "offset_us": {
-              "description": "開始予定からの経過時間（µs）。相対列で省略すると 0。",
+              "description": "開始予定時刻からの経過時間（マイクロ秒）。相対時刻指定で省略すると 0。",
               "format": "int64",
               "maximum": 9223372036854775807,
               "minimum": 0,
@@ -2275,7 +2309,7 @@
             },
             "patch": {
               "$ref": "#/$defs/Patch",
-              "description": "指定した要素だけを変更する。"
+              "description": "指定した要素だけを変更する差分指定。"
             }
           },
           "required": [
@@ -2293,21 +2327,21 @@
           },
           "properties": {
             "at_us": {
-              "description": "絶対 QPC 時刻（µs）。使う場合は全行に指定し、offset_us は省く。",
+              "description": "絶対時刻（QPC、マイクロ秒）。使う場合は全行に指定し、offset_us は省く。",
               "format": "int64",
               "maximum": 9223372036854775807,
               "minimum": 0,
               "type": "integer"
             },
             "hold_us": {
-              "description": "予定時刻からの保持時間。非中立の指定だけを解除する。",
+              "description": "予定時刻からの保持時間（マイクロ秒）。押下するボタン、中心以外の方向キー・スティック、接触中のタッチ（[0, 0] を含む）をまとめて解除する。解除だけの行には指定できない。",
               "format": "int64",
               "maximum": 9223372036854775807,
               "minimum": 1,
               "type": "integer"
             },
             "offset_us": {
-              "description": "開始予定からの経過時間（µs）。相対列で省略すると 0。",
+              "description": "開始予定時刻からの経過時間（マイクロ秒）。相対時刻指定で省略すると 0。",
               "format": "int64",
               "maximum": 9223372036854775807,
               "minimum": 0,
@@ -2315,7 +2349,7 @@
             },
             "replace": {
               "$ref": "#/$defs/Full",
-              "description": "省略した要素は中立に戻す。空オブジェクトで全解除。未実行の予約は残る。"
+              "description": "全要素を置き換える指定。省略した要素は中立に戻り、空オブジェクト {} で全解除になる。未実行の予約は残る。"
             }
           },
           "required": [
@@ -2338,7 +2372,7 @@
       "additionalProperties": false,
       "properties": {
         "commands": {
-          "description": "全行で at_us を指定するか全行で省略する。時刻が同じなら配列順。各行は patch か replace の一方だけ。",
+          "description": "操作命令の配列。全行で at_us を指定するか、全行で省略する。同時刻は配列順に実行する。各行は patch か replace のどちらか一方だけを指定する。",
           "items": {
             "$ref": "#/$defs/Row"
           },
@@ -2346,12 +2380,12 @@
           "type": "array"
         },
         "instance_id": {
-          "description": "status の instance_id と一致する起動でだけ実行する。省略時は照合しない。",
+          "description": "status の instance_id と一致する起動でのみ実行する。省略時は照合しない。",
           "minLength": 1,
           "type": "string"
         },
         "start_us": {
-          "description": "開始予定の QPC 時刻（µs）。省略時は相対列なら受付時刻、絶対列なら最小の at_us。絶対列ではその最小値以前に限る。",
+          "description": "操作列の開始予定時刻（QPC、マイクロ秒）。省略時は相対時刻指定なら受付時刻、絶対時刻指定なら最小の at_us を使う。絶対時刻指定で明示する場合は最小の at_us 以前に限る。",
           "format": "int64",
           "maximum": 9223372036854775807,
           "minimum": 0,
@@ -2368,12 +2402,12 @@
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
         "request_id": {
-          "description": "操作ごとに発行される不透明な文字列。照会と個別取消に使えるのは dispatch の要求だけ。",
+          "description": "操作ごとに発行される不透明な文字列。照会と個別取消に使えるのは dispatch で受け付けた要求だけ。",
           "minLength": 1,
           "type": "string"
         },
         "start_us": {
-          "description": "操作列の開始予定 QPC 時刻（µs）。",
+          "description": "操作列の開始予定時刻（QPC、マイクロ秒）。",
           "format": "int64",
           "maximum": 9223372036854775807,
           "minimum": 0,
@@ -2394,7 +2428,7 @@
       "openWorldHint": true,
       "readOnlyHint": true
     },
-    "description": "指定した系統の kind と候補一覧 devices を返す。入力は検出した COM ポートだけで通信方式は未判定。方式を推測して試さない。映像・音声では表示名 name と識別子 device を区別し、列挙失敗は warnings で確認する。",
+    "description": "指定した系統の kind と機器候補一覧 devices を返す。入力は検出した COM ポートだけを返し、通信方式は判定しないため推測して試さない。映像・音声では表示名 name と接続用識別子 device を区別し、列挙失敗は warnings で確認する。",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -2441,7 +2475,7 @@
               "type": "array"
             },
             "warnings": {
-              "description": "取得元の一部を列挙できなかった場合の診断。空配列なら警告なし。",
+              "description": "一部の取得方式で列挙に失敗した場合の警告一覧。空配列なら警告なし。",
               "items": {
                 "type": "string"
               },
@@ -2470,7 +2504,7 @@
               ]
             },
             "port": {
-              "description": "COM1～COM65535。先頭ゼロなし。",
+              "description": "COM1～COM65535 のポート名。先頭ゼロは不可。",
               "not": {
                 "pattern": "[^A-Z0-9]"
               },
@@ -2564,34 +2598,34 @@
       "openWorldHint": true,
       "readOnlyHint": true
     },
-    "description": "入力せず最新の画面を PNG で見る。成功時は画像だけを返す。寸法と時刻は小数点・指数なしの整数で、ゼロは 0 と書く。前回と同じ画像も返る。新しい画像を最大1秒待つには after_us を省いて wait_us=1000000 を指定する。寸法も併用できる。要求時刻より後の画像が届き次第返す。after_us 指定時はその QPC 時刻より後が条件で、wait_us は省略で上限。両方省略なら最新、wait_us が 0 なら即時判定。寸法は省略した辺だけ status の mcp の既定値を使う。大きく取得する場合は max_width と max_height を両方指定する。入力反映は保証しない。画面が変わらなければ再入力の前に再観測する。",
+    "description": "入力せずに最新の画面を PNG で取得する。成功時は画像だけを返す。寸法と時刻は小数点・指数・-0 を使わない整数で指定する。前回と同じ画像が返ることもある。新しい画像を最大 1 秒待つには after_us を省いて wait_us に 1000000 を指定する（要求時刻より後の画像が届き次第返す）。after_us を指定するとその QPC 時刻より後の画像を待ち、wait_us 省略時は limits.max_wait_us まで待つ。両方省略すると最新画像を即時返し、wait_us が 0 なら即時判定する。寸法は省略した辺だけ status の mcp の既定値を使うため、大きく撮るには max_width と max_height を両方指定する。入力反映は保証しないため、画面が変わらなければ再入力の前に再観測する。",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
       "properties": {
         "after_us": {
-          "description": "この QPC 時刻（µs）を厳密に超えた画像を待つ。",
+          "description": "取得時刻がこの QPC 時刻（マイクロ秒）を厳密に超える画像を待つ。",
           "format": "int64",
           "maximum": 9223372036854775807,
           "minimum": 0,
           "type": "integer"
         },
         "max_height": {
-          "description": "この観測だけの上限ピクセル数。縦横比を保ち、拡大しない。",
+          "description": "取得画像の上限高さ（ピクセル）。縦横比を保って縮小し、拡大しない。省略時は status の mcp.default_max_height を使う。",
           "format": "uint32",
           "maximum": 4294967295,
           "minimum": 1,
           "type": "integer"
         },
         "max_width": {
-          "description": "この観測だけの上限ピクセル数。縦横比を保ち、拡大しない。",
+          "description": "取得画像の上限幅（ピクセル）。縦横比を保って縮小し、拡大しない。省略時は status の mcp.default_max_width を使う。",
           "format": "uint32",
           "maximum": 4294967295,
           "minimum": 1,
           "type": "integer"
         },
         "wait_us": {
-          "description": "最大待機時間（µs）。status の limits.max_wait_us 以下。0 は即時判定。単独の正値では要求時刻より後の画像を待つ。",
+          "description": "最大待機時間（マイクロ秒）。上限は limits.max_wait_us。0 は待たずに判定する。after_us を省略して 1 以上を指定すると要求時刻より後の画像を待つ。after_us 指定時に省略すると limits.max_wait_us を使う。",
           "format": "int64",
           "maximum": 9223372036854775807,
           "minimum": 0,
@@ -2609,38 +2643,38 @@
       "openWorldHint": true,
       "readOnlyHint": true
     },
-    "description": "dispatch の request_id で進捗と照会応答時の画像を取得する。寸法と時間は小数点・指数なしの整数で、ゼロは 0 と書く。wait_us は省略・0 で即時、指定時は終了か時間満了まで待つ。照会成功時も input.status と input.sent を確認する。pending/running なら同じ request_id で再照会する。completed は送信完了。failed/cancelled でも送信済みの命令があり得る。画像の枠名 latest は照会時の最新画像で、実行中でも返る。完了時の画像は保存しない。captures[0].ok が false なら画像はなく、入力を再送しない。",
+    "description": "dispatch の request_id を指定し、操作の進捗と応答時点の最新画像を取得する。寸法と時間は小数点・指数・-0 を使わない整数で指定する。wait_us は省略時・0 で待たずに返し、1 以上を指定すると操作の終了または待機時間満了まで待ってから画像を取得する。照会が成功しても必ず input.status と input.sent を確認し、pending または running なら同じ request_id で再照会する。completed は全命令の送信完了を示す。failed や cancelled でも送信済みの命令があり得る。画像の枠名 latest は応答時点の最新画像で、操作実行中でも返る。操作完了時点の画像は保持していないため、完了後の照会でも応答時点の最新画像が返る。captures[0].ok が false のときは画像を取得できていないが、入力は再送しない。",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
       "properties": {
         "instance_id": {
-          "description": "status の instance_id と一致する起動でだけ実行する。省略時は照合しない。",
+          "description": "status の instance_id と一致する起動でのみ実行する。省略時は照合しない。",
           "minLength": 1,
           "type": "string"
         },
         "max_height": {
-          "description": "この観測だけの上限ピクセル数。省略した辺は status の mcp の既定値を使い、縦横比を保って縮小する。",
+          "description": "取得画像の上限高さ（ピクセル）。縦横比を保って縮小し、拡大しない。省略時は status の mcp.default_max_height を使う。",
           "format": "uint32",
           "maximum": 4294967295,
           "minimum": 1,
           "type": "integer"
         },
         "max_width": {
-          "description": "この観測だけの上限ピクセル数。省略した辺は status の mcp の既定値を使い、縦横比を保って縮小する。",
+          "description": "取得画像の上限幅（ピクセル）。縦横比を保って縮小し、拡大しない。省略時は status の mcp.default_max_width を使う。",
           "format": "uint32",
           "maximum": 4294967295,
           "minimum": 1,
           "type": "integer"
         },
         "request_id": {
-          "description": "dispatch が返した request_id をそのまま渡す。再起動後は無効。",
+          "description": "dispatch が返した request_id をそのまま渡す。サーバー再起動後は無効になる。",
           "minLength": 1,
           "type": "string"
         },
         "wait_us": {
           "default": 0,
-          "description": "最大待機時間（µs）。status の limits.max_wait_us 以下。0 は即時判定。",
+          "description": "最大待機時間（マイクロ秒）。上限は status の limits.max_wait_us。省略時または 0 は待たずに現在の状態を返す。",
           "format": "int64",
           "maximum": 9223372036854775807,
           "minimum": 0,
@@ -2785,7 +2819,7 @@
         "Reason": {
           "properties": {
             "code": {
-              "description": "終了理由。未知の値でも status と sent から実行結果を判断する。",
+              "description": "終了理由コード。未知の値でも status と sent から実行結果を判断する。",
               "minLength": 1,
               "type": "string"
             },
@@ -2831,7 +2865,7 @@
       "openWorldHint": true,
       "readOnlyHint": true
     },
-    "description": "初めに入力・映像・音声の接続先、対応ボタン、現在の押下と予約数、配信形式、異常、設定上限を確認する。操作と予約は全クライアントで共有される。各系統の status が connected なら利用可能。映像・音声の connecting と releasing では待って再照会する。failed なら error を確認する。mcp は省略した辺の既定寸法。",
+    "description": "入力・映像・音声の接続先、対応ボタン、現在の押下状態と未送信の基本命令数、映像・音声の形式、異常内容、設定上限を確認する。操作と予約は全クライアントで共有される。各系統の status が connected なら利用可能。映像・音声が connecting や releasing の場合は少し待って再照会し、failed なら error を確認する。mcp には寸法省略時の既定上限が入る。",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -2888,7 +2922,7 @@
               ]
             },
             "error": {
-              "description": "解放中も異常を保持する。failed では原因を確認してから明示的に再接続する。",
+              "description": "直近の異常内容。解放中も保持する。failed の場合は原因を確認してから明示的に再接続する。",
               "type": [
                 "string",
                 "null"
@@ -2906,7 +2940,7 @@
             },
             "status": {
               "$ref": "#/$defs/MediaStatus",
-              "description": "connected のときだけ format がある。connecting と releasing では処理完了を待つ。"
+              "description": "機器の接続状態。connected のときだけ format が入る。connecting と releasing では完了を待つ。"
             }
           },
           "required": [
@@ -3003,7 +3037,7 @@
               ]
             },
             "pending_commands": {
-              "description": "全要求の未送信基本命令数。",
+              "description": "全要求の未送信の基本命令数。",
               "format": "uint",
               "minimum": 0,
               "type": "integer"
@@ -3030,7 +3064,7 @@
                   "type": "null"
                 }
               ],
-              "description": "接続中の実効設定。切断後の input/connect に再利用できる。"
+              "description": "現在適用されている接続設定。同じ接続先へ再接続するときの引数として再利用できる。"
             }
           },
           "required": [
@@ -3057,7 +3091,7 @@
                   "type": "integer"
                 },
                 "port": {
-                  "description": "COM1～COM65535。先頭ゼロなし。",
+                  "description": "COM1～COM65535 のポート名。先頭ゼロは不可。",
                   "not": {
                     "pattern": "[^A-Z0-9]"
                   },
@@ -3093,7 +3127,7 @@
                   "type": "integer"
                 },
                 "port": {
-                  "description": "COM1～COM65535。先頭ゼロなし。",
+                  "description": "COM1～COM65535 のポート名。先頭ゼロは不可。",
                   "not": {
                     "pattern": "[^A-Z0-9]"
                   },
@@ -3128,7 +3162,7 @@
                   "type": "integer"
                 },
                 "port": {
-                  "description": "COM1～COM65535。先頭ゼロなし。",
+                  "description": "COM1～COM65535 のポート名。先頭ゼロは不可。",
                   "not": {
                     "pattern": "[^A-Z0-9]"
                   },
@@ -3167,26 +3201,31 @@
         "Limits": {
           "properties": {
             "history": {
+              "description": "完了した非同期要求の結果を保持する件数。",
               "format": "uint",
               "minimum": 1,
               "type": "integer"
             },
             "max_captures": {
+              "description": "MCP 同期操作での最終画像を含む撮影枠数の上限。",
               "format": "uint",
               "minimum": 1,
               "type": "integer"
             },
             "max_commands": {
+              "description": "1 回の要求で指定できる展開後の基本命令数の上限。",
               "format": "uint",
               "minimum": 1,
               "type": "integer"
             },
             "max_pending_commands": {
+              "description": "サーバー全体で保持できる未送信の基本命令数の上限。",
               "format": "uint",
               "minimum": 1,
               "type": "integer"
             },
             "max_wait_us": {
+              "description": "静止画観測および非同期結果照会の待機上限（マイクロ秒）。",
               "format": "int64",
               "maximum": 9223372036854775807,
               "minimum": 0,
@@ -3205,12 +3244,14 @@
         "McpDefaults": {
           "properties": {
             "default_max_height": {
+              "description": "MCP 画像取得で max_height を省略したときに適用する上限高さ（ピクセル）。",
               "format": "uint32",
               "maximum": 4294967295,
               "minimum": 1,
               "type": "integer"
             },
             "default_max_width": {
+              "description": "MCP 画像取得で max_width を省略したときに適用する上限幅（ピクセル）。",
               "format": "uint32",
               "maximum": 4294967295,
               "minimum": 1,
@@ -3237,6 +3278,7 @@
           "additionalProperties": false,
           "properties": {
             "buttons": {
+              "description": "現在押下中のボタン名一覧。",
               "items": {
                 "$ref": "#/$defs/Button"
               },
@@ -3244,6 +3286,7 @@
               "uniqueItems": true
             },
             "dpad": {
+              "description": "現在の方向キー状態。",
               "enum": [
                 "UP",
                 "UP_RIGHT",
@@ -3258,6 +3301,7 @@
               "type": "string"
             },
             "left": {
+              "description": "左スティック座標 [x, y]。各軸 -100～100 で、右と下が正、[0, 0] が中心。",
               "items": {
                 "format": "int8",
                 "maximum": 100,
@@ -3269,6 +3313,7 @@
               "type": "array"
             },
             "right": {
+              "description": "右スティック座標 [x, y]。各軸 -100～100 で、右と下が正、[0, 0] が中心。",
               "items": {
                 "format": "int8",
                 "maximum": 100,
@@ -3313,7 +3358,8 @@
                   ],
                   "type": "array"
                 }
-              ]
+              ],
+              "description": "タッチ座標 [x, y]。下画面左上を原点とし X は 0～319、Y は 0～239。[] は非接触。タッチ対応機器のみ出力。"
             }
           },
           "required": [
@@ -3348,7 +3394,7 @@
         "Video": {
           "properties": {
             "fps": {
-              "description": "公称 FPS。一定周期の送信は保証しない。",
+              "description": "公称フレームレート（FPS）。一定周期での送信は保証しない。",
               "exclusiveMinimum": 0,
               "format": "double",
               "type": "number"
@@ -3395,7 +3441,7 @@
               ]
             },
             "error": {
-              "description": "解放中も異常を保持する。failed では原因を確認してから明示的に再接続する。",
+              "description": "直近の異常内容。解放中も保持する。failed の場合は原因を確認してから明示的に再接続する。",
               "type": [
                 "string",
                 "null"
@@ -3413,7 +3459,7 @@
             },
             "status": {
               "$ref": "#/$defs/MediaStatus",
-              "description": "connected のときだけ format がある。connecting と releasing では処理完了を待つ。"
+              "description": "機器の接続状態。connected のときだけ format が入る。connecting と releasing では完了を待つ。"
             }
           },
           "required": [
@@ -3434,7 +3480,7 @@
           "$ref": "#/$defs/InputStatus"
         },
         "instance_id": {
-          "description": "起動ごとに変わるサーバー識別子。",
+          "description": "サーバー起動ごとに変わる起動 ID。",
           "minLength": 1,
           "type": "string"
         },
@@ -3443,13 +3489,13 @@
         },
         "mcp": {
           "$ref": "#/$defs/McpDefaults",
-          "description": "MCP で寸法を省略した辺にだけ適用する既定値。個別の要求で上書き可能。"
+          "description": "MCP 画像取得で寸法を省略した辺に適用する既定上限。個別の要求で上書きできる。"
         },
         "recording_errors": {
           "additionalProperties": {
             "type": "string"
           },
-          "description": "記録を停止した出力先ごとのエラー。復旧には再起動が必要。",
+          "description": "保存を停止したログ出力先ごとの原因。復旧にはサーバーの再起動が必要。",
           "type": "object"
         },
         "version": {
@@ -3480,13 +3526,13 @@
       "openWorldHint": true,
       "readOnlyHint": false
     },
-    "description": "全クライアントの全予約を取り消し、全入力を同時に解除する。接続は維持し、直後から新しい操作を受け付ける。cancelled は取り消した要求数。0 でも接続中なら全解除を送る。他のクライアントによる直後の入力は防げない。",
+    "description": "全クライアントの全予約を取り消し、全入力を同時に解除する。接続は維持し、直後から新しい操作を受け付ける。cancelled は取り消した要求数。0 でも接続済みであれば全解除を送る。他のクライアントによる直後の入力は防げない。",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
       "properties": {
         "instance_id": {
-          "description": "status の instance_id と一致する起動でだけ実行する。省略時は照合しない。",
+          "description": "status の instance_id と一致する起動でのみ実行する。省略時は照合しない。",
           "minLength": 1,
           "type": "string"
         }

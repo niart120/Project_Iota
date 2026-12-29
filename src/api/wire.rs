@@ -15,7 +15,7 @@ impl IntoResponses for Snapshot {
     fn responses() -> Responses {
         let binary = Content::new(Some(Ref::from_schema_name(BINARY)));
         let mut response = ResponseBuilder::new()
-            .description("最新の静止画を取得する。")
+            .description("最新の静止画データ（PNG または BGR24）。")
             .content("image/png", binary.clone())
             .content("application/octet-stream", binary);
         for name in ["Width", "Height", "At-Us", "Generation"] {
@@ -31,7 +31,7 @@ pub(super) struct Stream;
 impl IntoResponses for Stream {
     fn responses() -> Responses {
         let response = ResponseBuilder::new()
-            .description("連続配信を受け取る。")
+            .description("生の映像または音声バイト列の連続配信。")
             .content(
                 "application/octet-stream",
                 Content::new(Some(Ref::from_schema_name(BINARY))),
@@ -49,34 +49,34 @@ fn detail(code: Code) -> &'static str {
     match code {
         InvalidArgument => "本文・引数・値の組み合わせが不正です。",
         InstanceMismatch => {
-            "指定された起動と一致しません。条件を外したり ID を差し替えたりして自動再送しないでください。"
+            "指定された起動 ID と一致しません。条件を外したり起動 ID を差し替えたりして自動再送しないでください。"
         }
         UnsupportedInput => {
             "接続機器の対応機能を status の input.capabilities で確認してください。"
         }
         MockDisabled => "起動設定でこの系統の mock が許可されていません。",
         CommandLimitExceeded => {
-            "展開後の命令数が要求上限または予約総容量を超えます。操作列を短くしてください。"
+            "展開後の命令数が要求上限または予約枠の上限を超えています。操作列を短くしてください。"
         }
         DeviceReleasing => "前の取得元を解放中です。状態を確認してください。",
-        ShuttingDown => "サーバーは終了処理中です。",
+        ShuttingDown => "サーバーの終了処理を開始したため、要求を受け付けられません。",
         Forbidden => "Host または Origin を確認してください。",
         RequestNotFound => {
-            "未登録、保持件数の範囲外、同期完了済み、または以前の起動の操作 ID です。"
+            "未登録、保持件数の範囲外、同期実行で完了済み、または以前の起動の要求 ID です。"
         }
         MethodNotAllowed => "HTTP メソッドが異なります。",
         Disconnected => "機器が未接続、または処理中に切断されました。",
         AlreadyConnected => "別の接続を開始するには先に切断してください。",
         FormatChanged => "異なる接続世代です。形式を取得し直してください。",
-        NoFrame => "接続後まだ画像が届いていません。",
+        NoFrame => "接続後、まだ画像が届いていません。",
         FrameNotReady => "指定時刻より後の画像を待機時間内に取得できませんでした。",
         PayloadTooLarge => "要求本文の上限は 4 MiB です。",
         UnsupportedMediaType => "Content-Type に application/json を指定してください。",
         QueueFull => "展開後の命令が予約の空き枠に収まりません。",
         Internal => "内部処理に失敗しました。",
         DeviceError => "機器の状態と診断ログを確認してください。",
-        EnumerationTimeout => "機器の列挙待ちが上限に達しました。",
-        ReleaseTimeout => "機器の解放待ちが上限に達しました。",
+        EnumerationTimeout => "機器列挙の待機時間が上限を超えました。",
+        ReleaseTimeout => "機器解放の待機時間が上限を超えました。",
         Cancelled | CaptureLimitExceeded | CaptureSkipped | RouteNotFound => {
             unreachable!("not an HTTP operation response")
         }

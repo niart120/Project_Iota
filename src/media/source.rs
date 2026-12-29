@@ -170,7 +170,7 @@ impl Sink {
             .name(format!("capture-{}", self.kind.name()))
             .spawn(move || {
                 let result = std::panic::catch_unwind(|| worker.run(&owner))
-                    .unwrap_or_else(|_| Err("取得スレッドの異常終了".into()));
+                    .unwrap_or_else(|_| Err("取得スレッドが異常終了しました".into()));
                 worker.finish(&owner, result);
             })
         {

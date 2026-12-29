@@ -116,10 +116,10 @@ impl Input {
 
     pub async fn poll(&self, id: u64, wait_us: i64) -> Result<Report> {
         if id == 0 {
-            return Err(invalid("id > 0 が必要です").at("/id"));
+            return Err(invalid("id は 1 以上で指定してください").at("/id"));
         }
         if wait_us < 0 {
-            return Err(invalid("wait_us >= 0 が必要です").at("/wait_us"));
+            return Err(invalid("wait_us は 0 以上で指定してください").at("/wait_us"));
         }
         let mut rx = self.execute(move |s| s.result(id)).await?;
         if wait_us > 0 {
@@ -135,7 +135,7 @@ impl Input {
 
     pub async fn cancel(&self, id: u64) -> Result<Report> {
         if id == 0 {
-            return Err(invalid("id > 0 が必要です").at("/id"));
+            return Err(invalid("id は 1 以上で指定してください").at("/id"));
         }
         let rx = self.execute(move |s| s.cancel(id)).await?;
         Ok(rx.borrow().clone())
@@ -152,8 +152,13 @@ impl Input {
     }
 
     pub async fn stop(&self) -> Result<Cancelled> {
-        self.execute(|s| s.stop(&Reason::new(ReasonCode::Stop, "入力を停止しました")))
-            .await
+        self.execute(|s| {
+            s.stop(&Reason::new(
+                ReasonCode::Stop,
+                "全入力を解除し、全予約を取り消しました",
+            ))
+        })
+        .await
     }
 
     pub async fn list(&self, timeout_us: i64) -> Result<Vec<Port>> {
@@ -226,7 +231,10 @@ fn run(
             break Err(Error::new(crate::Code::Internal, e));
         }
     };
-    let result = scheduler.stop(&Reason::new(ReasonCode::Shutdown, "サーバーを終了します"));
+    let result = scheduler.stop(&Reason::new(
+        ReasonCode::Shutdown,
+        "サーバーの終了処理により取り消しました",
+    ));
     outcome.and(result)
 }
 

@@ -1,6 +1,6 @@
 # IOTA
 
-Windows 11 x64 でゲーム機の入力と映像・音声を扱うローカル I/O プロキシです。外部プログラムからは HTTP API（`/api/v1/`）、AI クライアントからは MCP（`/mcp`）で利用できます。
+Windows 11 x64 向けのゲーム I/O プロキシです。PC に接続したゲーム機の入力と映像・音声を管理し、外部プログラムからは HTTP API（`/api/v1/`）、AI クライアントからは MCP（`/mcp`）で利用できます。
 
 ## 動作環境
 
@@ -8,7 +8,7 @@ Windows 11 x64 でゲーム機の入力と映像・音声を扱うローカル I
 |---|---|
 | OS | Windows 11 x64 |
 | シェル（クイックスタート用） | Windows PowerShell 5.1 または PowerShell 7 |
-| OS 機能 | Media Foundation（Windows 11 標準搭載。N エディションは Media Feature Pack が必要） |
+| OS 機能 | Media Foundation。Windows 11 に標準搭載されていますが、N エディションでは Media Feature Pack が必要です |
 | Ponkan 使用時のみ | D3XX x64 ドライバー（1.3.0.10 以降）と対応する x64 版 `FTD3XX.dll`（未同梱） |
 
 ## クイックスタート
@@ -17,7 +17,7 @@ Windows 11 x64 でゲーム機の入力と映像・音声を扱うローカル I
 
 ### 1. フォルダの展開
 
-`Program Files` のような読み取り専用フォルダを避け、書き込み可能なフォルダ（例: `C:\iota`）に配布 ZIP を展開します。既定のログ出力先 `logs\` に加え、この手順で `mock.toml` と `frame.png` を作成します。
+`Program Files` のような読み取り専用フォルダを避け、書き込み可能なフォルダ（例: `C:\iota`）に配布 ZIP を展開します。既定のログ出力先 `logs\` に加え、この手順では `mock.toml` と `frame.png` を作成します。
 
 PowerShell を開き、展開先フォルダへ移動します。必要に応じて `--version` で実行ファイルのバージョンを確認できます。
 
@@ -28,17 +28,17 @@ cd C:\iota
 
 ### 2. 未接続での起動確認
 
-引数なしで `iota.exe` を起動します。`--config` を省略すると、すべての機器が未接続の既定値で待ち受けます。
+引数なしで `iota.exe` を起動します。`--config` を省略すると、すべての機器が未接続の状態で待ち受けます。
 
 ```powershell
 .\iota.exe
 ```
 
-コンソールに `[info] starting 127.0.0.1:10740` が表示されます。確認したら `Ctrl+C` で終了します（`[info] shutdown` が表示されます）。
+コンソールに `[info] starting 127.0.0.1:10740` が表示されます。確認したら `Ctrl+C` で終了します。正常終了すると `[info] shutdown` が表示されます。
 
-### 3. モック設定の作成と起動
+### 3. 模擬機器設定の作成と起動
 
-同じフォルダで `mock.toml` を作成し（`-NoClobber` で既存ファイルの上書きを防止）、`--config` を指定して起動します。
+同じフォルダで `mock.toml` を作成し、`--config` で指定して起動します。`-NoClobber` により既存ファイルの上書きを防ぎます。
 
 ```powershell
 & {
@@ -48,7 +48,7 @@ cd C:\iota
 }
 ```
 
-`[info] starting 127.0.0.1:10740` に続いて入力・映像・音声の接続ログが表示されます。このウィンドウは終了手順まで開いておきます。
+`[info] starting 127.0.0.1:10740` に続いて、入力・映像・音声の接続ログが表示されます。このウィンドウは終了手順まで開いておきます。
 
 ### 4. HTTP での動作確認
 
@@ -69,7 +69,7 @@ Invoke-WebRequest @opts -UseBasicParsing "$base/video/observe" -OutFile frame.pn
 
 ### 5. MCP クライアントの接続（任意）
 
-MCP クライアントを使う場合は、Streamable HTTP の URL に次を設定します（認証・セッション ID 不要）。
+MCP クライアントを使う場合は、Streamable HTTP の URL に以下を設定します。認証やセッション ID は不要です。
 
 ```text
 http://127.0.0.1:10740/mcp
@@ -85,9 +85,9 @@ http://127.0.0.1:10740/mcp
 Invoke-RestMethod @opts "$base/input/stop"
 ```
 
-全予約の取消と全解除が実行され、取り消した件数（未予約なら `cancelled: 0`）が返ります。最後にサーバー側の PowerShell で `Ctrl+C` を実行して終了します（`[info] shutdown` が表示されます）。
+全予約の取消と全解除が実行され、取り消した要求数（未予約なら `cancelled: 0`）が返ります。最後にサーバー側の PowerShell で `Ctrl+C` を実行して終了します。正常終了すると `[info] shutdown` が表示されます。
 
-実機を使う場合は、[設定例](iota.example.toml) をコピーして接続先を記述し、`--config` で指定します。接続先の調べ方は各専門文書を参照してください。
+実機を使う場合は、[設定例](iota.example.toml) をコピーして接続先を記述し、`--config` で指定します。接続先の調べ方は各ドキュメントを参照してください。
 
 - [入力 API と送信規則](docs/input.md)
 - [映像・音声と Ponkan](docs/media.md)
@@ -132,9 +132,9 @@ HTTP API と MCP ツールは[安定化期間](docs/client.md#互換性とバー
 |---|---|
 | `port 10740: ...` で起動できない | ポート 10740 が他のプロセスで使われています。TOML の `port` に別のポート番号を指定して起動してください。 |
 | 入力や予約を今すぐ止めたい | `POST http://127.0.0.1:10740/api/v1/input/stop`（本文 `{}`）または MCP の `stop` を実行すると、全予約の取消と全解除を行います。 |
-| 設定ファイル指定時に起動失敗する | stderr に出力された項目名と期待範囲を確認してください。書式誤り、未知項目、範囲外の値があると起動を拒否します（[起動設定・終了・ログ](docs/settings.md)）。 |
+| 設定ファイル指定時に起動失敗する | stderr に出力された項目名と期待範囲を確認してください。書式誤り、未知の項目、範囲外の値があると起動を拒否します。詳しくは [起動設定・終了・ログ](docs/settings.md) を参照してください。 |
 | `mock.toml` やログを書き込めない | 展開先フォルダまたは `log.path` に書き込み権限がありません。書き込み可能なフォルダへ移すか、TOML の `[log]` で出力先を変更してください。 |
-| DLL エラーが出る・カメラが開けない | 起動には Windows の Media Foundation が必要です。カメラ・マイクのアクセス拒否（`0x80070005`）は Windows のプライバシー設定を確認してください（[Windows の映像・録音デバイス](docs/windows.md)）。Ponkan は x64 の D3XX ドライバーと `FTD3XX.dll` が別途必要です（[映像・音声と Ponkan](docs/media.md)）。 |
+| DLL エラーが出る・カメラが開けない | 起動には Windows の Media Foundation が必要です。カメラ・マイクのアクセス拒否（`0x80070005`）は Windows のプライバシー設定を確認してください。詳しくは [Windows の映像・録音デバイス](docs/windows.md) を参照してください。Ponkan を使う場合は x64 の D3XX ドライバーと `FTD3XX.dll` を別途導入してください。手順は [映像・音声と Ponkan](docs/media.md) に記載しています。 |
 
 ## ライセンス
 
@@ -144,4 +144,4 @@ MIT License（`Copyright (c) 2026 niart120`）。全文は [LICENSE](LICENSE) �
 
 ### サードパーティ製ライブラリ
 
-利用しているサードパーティ製クレートのライセンス本文と著作権表示は `third-party/THIRD-PARTY.txt` を確認してください。MPL-2.0 対象クレートの無改変ソースコード取得先（URL および SHA-256）も同ファイルに記載しています（ソースコード本体は同梱していません）。
+利用しているサードパーティ製クレートのライセンス本文と著作権表示は `third-party/THIRD-PARTY.txt` を確認してください。MPL-2.0 対象クレートの無改変ソースコード取得先（URL および SHA-256）も同ファイルに記載しています。なお、ソースコード本体は同梱していません。

@@ -32,14 +32,19 @@ pub(super) enum Dpad {
 #[schemars(deny_unknown_fields)]
 pub(crate) struct State {
     #[schemars(with = "BTreeSet<Button>")]
+    /// 現在押下中のボタン名一覧。
     pub(super) buttons: BTreeSet<String>,
+    /// 現在の方向キー状態。
     pub(super) dpad: Dpad,
     #[schemars(with = "[Axis;2]")]
+    /// 左スティック座標 [x, y]。各軸 -100～100 で、右と下が正、[0, 0] が中心。
     pub(super) left: [i8; 2],
     #[schemars(with = "[Axis;2]")]
+    /// 右スティック座標 [x, y]。各軸 -100～100 で、右と下が正、[0, 0] が中心。
     pub(super) right: [i8; 2],
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(with = "Touch")]
+    /// タッチ座標 [x, y]。下画面左上を原点とし X は 0～319、Y は 0～239。[] は非接触。タッチ対応機器のみ出力。
     pub(super) touch: Option<Vec<u16>>,
 }
 impl State {
@@ -90,18 +95,23 @@ enum Touch {
 struct Full {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(default,with="BTreeSet<Button>",transform=no_null_default)]
+    /// 押下状態にするボタン名の配列。省略時は全ボタン解除。
     buttons: Option<Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(default,with="Dpad",transform=no_null_default)]
+    /// 方向キーの状態。省略時は CENTER。
     dpad: Option<Dpad>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(default,with="[Axis;2]",transform=no_null_default)]
+    /// 左スティック座標 [x, y]。各軸 -100～100 で、右と下が正。省略時は [0, 0]。
     left: Option<[i8; 2]>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(default,with="[Axis;2]",transform=no_null_default)]
+    /// 右スティック座標 [x, y]。各軸 -100～100 で、右と下が正。省略時は [0, 0]。
     right: Option<[i8; 2]>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(default,with="Touch",transform=no_null_default)]
+    /// タッチ座標 [x, y]。下画面左上を原点とし X は 0～319、Y は 0～239。[] で離す。省略時は非接触。
     touch: Option<Vec<u16>>,
 }
 #[derive(Deserialize, Serialize, Clone, JsonSchema)]
@@ -115,35 +125,41 @@ struct Full {
 struct Patch {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(default,with="BTreeSet<Button>",transform=no_null_default)]
+    /// 新たに押すボタン名の配列。
     press: Option<Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(default,with="BTreeSet<Button>",transform=no_null_default)]
+    /// 離すボタン名の配列。同じ行の press と重複不可。
     release: Option<Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(default,with="Dpad",transform=no_null_default)]
+    /// 変更する方向キーの状態。
     dpad: Option<Dpad>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(default,with="[Axis;2]",transform=no_null_default)]
+    /// 変更する左スティック座標 [x, y]。各軸 -100～100 で、右と下が正、[0, 0] が中心。
     left: Option<[i8; 2]>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(default,with="[Axis;2]",transform=no_null_default)]
+    /// 変更する右スティック座標 [x, y]。各軸 -100～100 で、右と下が正、[0, 0] が中心。
     right: Option<[i8; 2]>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(default,with="Touch",transform=no_null_default)]
+    /// 変更するタッチ座標 [x, y]。下画面左上を原点とし X は 0～319、Y は 0～239。[] で離す。
     touch: Option<Vec<u16>>,
 }
 #[derive(Deserialize, Serialize, Clone, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct Timing {
-    /// 絶対 QPC 時刻（µs）。使う場合は全行に指定し、offset_us は省く。
+    /// 絶対時刻（QPC、マイクロ秒）。使う場合は全行に指定し、offset_us は省く。
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(default,with="Time",transform=no_null_default)]
     at_us: Option<i64>,
-    /// 開始予定からの経過時間（µs）。相対列で省略すると 0。
+    /// 開始予定時刻からの経過時間（マイクロ秒）。相対時刻指定で省略すると 0。
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(default,with="Time",transform=no_null_default)]
     offset_us: Option<i64>,
-    /// 予定時刻からの保持時間。非中立の指定だけを解除する。
+    /// 予定時刻からの保持時間（マイクロ秒）。押下するボタン、中心以外の方向キー・スティック、接触中のタッチ（[0, 0] を含む）をまとめて解除する。解除だけの行には指定できない。
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(default,with="i64",transform=no_null_default,range(min=1,max=i64::MAX))]
     hold_us: Option<i64>,
@@ -154,7 +170,7 @@ struct Timing {
 struct PatchRow {
     #[serde(flatten)]
     timing: Timing,
-    /// 指定した要素だけを変更する。
+    /// 指定した要素だけを変更する差分指定。
     patch: Patch,
 }
 #[derive(Serialize, Clone, JsonSchema)]
@@ -162,7 +178,7 @@ struct PatchRow {
 struct ReplaceRow {
     #[serde(flatten)]
     timing: Timing,
-    /// 省略した要素は中立に戻す。空オブジェクトで全解除。未実行の予約は残る。
+    /// 全要素を置き換える指定。省略した要素は中立に戻り、空オブジェクト {} で全解除になる。未実行の予約は残る。
     replace: Full,
 }
 // untagged の一致失敗がすべて行単位のエラーになるのを避ける。
@@ -193,7 +209,7 @@ impl TryFrom<Fields> for Row {
         match (patch, replace) {
             (Some(patch), None) => Ok(Self::Patch(PatchRow { timing, patch })),
             (None, Some(replace)) => Ok(Self::Replace(ReplaceRow { timing, replace })),
-            _ => Err("patch または replace のどちらか一つを指定してください"),
+            _ => Err("patch または replace のどちらか 1 つを指定してください"),
         }
     }
 }
@@ -215,12 +231,12 @@ impl Row {
     fn check(&self, index: usize) -> Result<()> {
         let t = self.timing();
         if t.offset_us.is_some_and(|n| n < 0) {
-            return Err(
-                invalid("offset_us >= 0 が必要です").at(format!("/commands/{index}/offset_us"))
-            );
+            return Err(invalid("offset_us は 0 以上で指定してください")
+                .at(format!("/commands/{index}/offset_us")));
         }
         if t.hold_us.is_some_and(|n| n <= 0) {
-            return Err(invalid("hold_us > 0 が必要です").at(format!("/commands/{index}/hold_us")));
+            return Err(invalid("hold_us は 1 以上で指定してください")
+                .at(format!("/commands/{index}/hold_us")));
         }
         let changes = self.changes();
         if matches!(self, Self::Patch(_)) && changes.is_empty() {
@@ -287,7 +303,7 @@ impl Changes<'_> {
         for (key, values) in [(self.press_key, self.press), ("release", self.release)] {
             for (j, name) in values.iter().enumerate() {
                 if !seen.insert(name) {
-                    return Err(invalid("同じボタンの指定が重複")
+                    return Err(invalid("同じボタンが重複して指定されています")
                         .at(format!("/commands/{index}/{}/{key}/{j}", self.key)));
                 }
             }
@@ -296,8 +312,10 @@ impl Changes<'_> {
             if let Some(stick) = stick
                 && let Some(axis) = stick.iter().position(|n| !(-100..=100).contains(n))
             {
-                return Err(invalid(format!("stick {stick:?}: -100..100 が必要です"))
-                    .at(format!("/commands/{index}/{}/{name}/{axis}", self.key)));
+                return Err(
+                    invalid("スティックの各軸は -100～100 の範囲で指定してください")
+                        .at(format!("/commands/{index}/{}/{name}/{axis}", self.key)),
+                );
             }
         }
         if let Some(touch) = self.touch {
@@ -305,24 +323,26 @@ impl Changes<'_> {
                 [] => {}
                 [x, y] => {
                     if *x >= 320 {
-                        return Err(invalid("タッチの x 座標は 0..319 で指定してください")
+                        return Err(invalid("タッチの x 座標は 0～319 の範囲で指定してください")
                             .at(format!("/commands/{index}/{}/touch/0", self.key)));
                     }
                     if *y >= 240 {
-                        return Err(invalid("タッチの y 座標は 0..239 で指定してください")
+                        return Err(invalid("タッチの y 座標は 0～239 の範囲で指定してください")
                             .at(format!("/commands/{index}/{}/touch/1", self.key)));
                     }
                 }
                 _ => {
-                    return Err(invalid("touch: [x,y] または解除 [] が必要です")
-                        .at(format!("/commands/{index}/{}/touch", self.key)));
+                    return Err(invalid(
+                        "touch は座標 [x, y] または解除用の [] で指定してください",
+                    )
+                    .at(format!("/commands/{index}/{}/touch", self.key)));
                 }
             }
         }
         self.check_buttons(index, super::device::known_button, |name| {
             Error::new(
                 crate::Code::InvalidArgument,
-                format!("未知のボタン名 {name}"),
+                format!("未知のボタン名です: {name}"),
             )
         })
     }

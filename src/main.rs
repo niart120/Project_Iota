@@ -44,12 +44,16 @@ fn main() -> ExitCode {
             return ExitCode::SUCCESS;
         }
         (Some(a), None, None) if a == "--help" || a == "-h" => {
-            eprintln!("IOTA — ゲームI/Oプロキシ\niota.exe [--config FILE] | --help | --version");
+            eprintln!(
+                "IOTA — ゲーム I/O プロキシ\n使い方: iota.exe [--config FILE] | --help (-h) | --version (-V)"
+            );
             return ExitCode::SUCCESS;
         }
         (Some(a), Some(p), None) if a == "--config" => Some(p.into()),
         _ => {
-            eprintln!("iota.exe [--config FILE] | --help | --version");
+            eprintln!(
+                "引数が不正です\n使い方: iota.exe [--config FILE] | --help (-h) | --version (-V)"
+            );
             return ExitCode::FAILURE;
         }
     };

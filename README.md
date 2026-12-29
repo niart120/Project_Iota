@@ -1,15 +1,15 @@
 # IOTA
 
-Windows 11 x64 向けのゲーム I/O プロキシです。PC に接続したゲーム機の入力と映像・音声を管理し、外部プログラム（HTTP API `/api/v1/`）や AI クライアント（MCP `/mcp`、12 ツール）から操作・観測できるようにします。
+Windows 11 x64 向けのゲーム I/O プロキシです。PC に接続したゲーム機の入力と映像・音声を管理し、外部プログラム向けの HTTP API（`/api/v1/`）や AI クライアント向けの MCP（`/mcp`、全 12 ツール）から操作・観測できるようにします。
 
-- **HTTP API（`/api/v1/`）**: 同一 PC の単調時計を使った時刻指定入力、静止画取得、非圧縮映像（BGR24）・PCM 音声の連続配信
+- **HTTP API（`/api/v1/`）**: 同一 PC の単調増加時計を使った時刻指定入力、静止画取得、非圧縮映像（BGR24）・PCM 音声の連続配信
 - **MCP（`/mcp`）**: 画面の静止画観測と入力操作（途中撮影・取消・停止を含む）
 
 ## 配布版の入手と起動
 
 GitHub Releases から Windows 用 ZIP を入手し、書き込み可能なフォルダへ展開して `iota.exe` を起動します。実行に Rust や Python は不要です。配布版の既定ポートは ZIP 同梱の `README.md` で確認できます。
 
-動作環境（Ponkan 使用時のドライバー準備など）と初回手順は [配布用起動ガイド](README.dist.md)（ZIP では直下の `README.md`）を参照してください。
+動作環境や Ponkan 使用時のドライバー準備、初回起動手順は [配布用起動ガイド](README.dist.md) を参照してください。配布 ZIP 内では直下の `README.md` として同梱されています。
 
 ### 模擬機器でのクイックスタート
 
@@ -44,7 +44,7 @@ MCP の Streamable HTTP URL は `http://127.0.0.1:10740/mcp` です。実機を�
 
 **HTTP API と MCP ツールは安定化期間中です。** `/api/v1` と `/mcp` のまま破壊的変更を行うことがあります。更新前にリリースノートと[互換性とバージョン](docs/client.md#互換性とバージョン)を確認してください。
 
-実装手順、JSON 規則、エラー対処は [クライアント開発ガイド](docs/client.md) を参照してください。製品の版、HTTP API の版（OpenAPI の `info.version`）、MCP プロトコル版は別管理です。
+実装手順、JSON 規則、エラー対処は [クライアント開発ガイド](docs/client.md) を参照してください。IOTA 本体のバージョン、HTTP API のバージョン（OpenAPI の `info.version`）、MCP プロトコル版は別々に管理します。
 
 - 機械可読定義
   - HTTP API: [OpenAPI 3.1 定義](docs/openapi.json)
@@ -68,7 +68,7 @@ MCP の Streamable HTTP URL は `http://127.0.0.1:10740/mcp` です。実機を�
 | [クライアント開発ガイド](docs/client.md) | HTTP / MCP 共通ルール、実装例、応答の読み方、エラーと互換性 |
 | [入力 API と送信規則](docs/input.md) | シリアル接続、操作列（`patch`/`replace`）、時刻指定、予約・取消・停止 |
 | [映像・音声と Ponkan](docs/media.md) | 連続配信の受信例、PCM 形式、静止画取得、Ponkan 共有、解放待ち |
-| [Windows の映像・録音デバイス](docs/windows.md) | Media Foundation カメラ・WASAPI 録音の指定と解放処理 |
+| [Windows の映像・録音デバイス](docs/windows.md) | Media Foundation カメラ・WASAPI 録音の指定方法、取得方式、切断時の挙動 |
 | [OpenAPI 3.1](docs/openapi.json) / [MCP ツール定義](docs/mcp-tools.json) | 外部契約の機械可読定義 |
 
 ### 開発・設計・検証（リポジトリ専用）
@@ -81,7 +81,7 @@ MCP の Streamable HTTP URL は `http://127.0.0.1:10740/mcp` です。実機を�
 | [運用・記録・受入条件](docs/operations.md) | 配布・終了・記録の要求、性能目標、受入条件 |
 | [アーキテクチャと設計判断](docs/architecture.md) | 起動・終了順序、共有状態の所有、HTTP・MCP 境界、機器解放とバッファ設計 |
 | [初回受入と配布時の検証](docs/acceptance-plan.md) | 代表実機・連続運転・生成クライアントの検証手順と判定基準（試験スクリプトは `scripts/`） |
-| [開発中の検証実績](docs/verification.md) | 開発候補での実機・模擬 8 時間・15 分の検証実績と未検証の範囲 |
+| [検証実績](docs/verification.md) | 実機および模擬機器での検証実績と未検証の範囲 |
 
 ## サーバー開発
 
@@ -117,11 +117,11 @@ cargo soak $zip target/preflight 150
 
 `main` 宛てのプルリクエストでは、[CI](.github/workflows/ci.yml) が Windows x64 で上記の書式・静的解析・テストを実行します。配布物の生成・検査と負荷試験は別途実行します。
 
-`cargo xtask package` は製品を release ビルドし、`iota-v<version>-windows-x64.zip` と `.zip.sha256` を作成します。ファイル名のバージョンは製品の `Cargo.toml` に従います。どちらかが既にある場合は上書きせず終了します。同じ版を再梱包するときは `cargo xtask package target/candidate` のように別の出力先を指定してください。
+`cargo xtask package` は製品を release ビルドし、`iota-v<version>-windows-x64.zip` と `.zip.sha256` を作成します。ファイル名のバージョンは製品の `Cargo.toml` に従います。どちらかがすでにある場合は上書きせず終了します。同じバージョンを再梱包するときは、`cargo xtask package target/candidate` のように別の出力先を指定してください。
 
-`cargo xtask verify` は指定した ZIP 内の EXE を実行します。自分で作成した信頼できる ZIP と、その隣の `.zip.sha256` を使用してください。既定ポート 10740 と設定例のポートを空け、Ctrl+Break を送れる Windows コンソールから実行します。実機の列挙・接続は行いません。[配布時の検証](docs/acceptance-plan.md#完成後の配布時の検証)に、検査範囲と追加試験の選び方を記載しています。
+`cargo xtask verify` は指定した ZIP 内の EXE を実行します。自分で作成した信頼できる ZIP と、その隣の `.zip.sha256` を使用してください。既定ポート 10740 と設定例のポートを空け、Ctrl+Break を送れる Windows コンソールから実行します。実機の列挙・接続は行いません。検査範囲と追加試験の選び方は [配布時の検証](docs/acceptance-plan.md#完成後の配布時の検証) を参照してください。
 
-`cargo soak` も同じ ZIP とチェックサムを使用します。測定側を release ビルドし、指定秒数の並行負荷をかけます。出力先は試行ごとに新しくしてください。[測定条件と記録の読み方](docs/acceptance-plan.md#連続運転の設計)を参照してください。
+`cargo soak` も同じ ZIP とチェックサムを使用します。測定側を release ビルドし、指定秒数の並行負荷をかけます。出力先は試行ごとに新しくしてください。測定条件と記録の読み方は [連続運転の設計](docs/acceptance-plan.md#連続運転の設計) を参照してください。
 
 HTTP や MCP の定義を変更した場合は、`export_contract` で [docs/openapi.json](docs/openapi.json) と [docs/mcp-tools.json](docs/mcp-tools.json) を更新し、差分を確認してから通常の `cargo test --locked` で一致検査を通してください。
 

@@ -89,7 +89,14 @@ async fn admit(State(policy): State<Arc<Admission>>, req: Request) -> Result<Req
             {
                 continue;
             }
-            _ => return Err(Error::new(Code::Forbidden, name)),
+            _ => {
+                let detail = if name == "host" {
+                    "Host ヘッダーが許可された待受先と一致しません"
+                } else {
+                    "Origin ヘッダーが許可されたローカル HTTP オリジンではありません"
+                };
+                return Err(Error::new(Code::Forbidden, detail));
+            }
         }
     }
     Ok(req)

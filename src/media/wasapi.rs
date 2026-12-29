@@ -45,7 +45,7 @@ unsafe fn take_string(s: PWSTR) -> WinResult<String> {
     unsafe {
         scopeguard::defer! { CoTaskMemFree(Some(s.0.cast())) }
         s.to_string()
-            .map_err(|_| Error::new(E_FAIL, "不正なデバイス文字列"))
+            .map_err(|_| Error::new(E_FAIL, "デバイス文字列を UTF-16 から変換できません"))
     }
 }
 
@@ -86,7 +86,7 @@ fn pcm(w: WAVEFORMATEX, tag: u32) -> WinResult<Pcm> {
         _ => {
             return Err(Error::new(
                 E_FAIL,
-                format!("未対応の PCM tag={tag}, bits={bits}"),
+                format!("未対応の PCM 形式です (tag={tag}, bits={bits})"),
             ));
         }
     };
@@ -96,7 +96,10 @@ fn pcm(w: WAVEFORMATEX, tag: u32) -> WinResult<Pcm> {
         sample,
     };
     if channels == 0 || rate == 0 || pcm.block_align() != usize::from(w.nBlockAlign) {
-        return Err(Error::new(E_FAIL, "無効なチャンネル数、周波数、ブロック長"));
+        return Err(Error::new(
+            E_FAIL,
+            "チャンネル数・サンプリング周波数・ブロック長のいずれかが無効です",
+        ));
     }
     Ok(pcm)
 }
@@ -112,13 +115,21 @@ fn initialize(client: &IAudioClient) -> WinResult<Pcm> {
             if usize::from(wave.cbSize)
                 < size_of::<WAVEFORMATEXTENSIBLE>() - size_of::<WAVEFORMATEX>()
             {
-                return Err(Error::new(E_FAIL, "WAVEFORMATEXTENSIBLE の長さが不足"));
+                return Err(Error::new(
+                    E_FAIL,
+                    "WAVEFORMATEXTENSIBLE のデータ長が不足しています",
+                ));
             }
             let subtype = (*p.cast::<WAVEFORMATEXTENSIBLE>()).SubFormat;
             tag = match subtype {
                 KSDATAFORMAT_SUBTYPE_PCM => WAVE_FORMAT_PCM,
                 KSDATAFORMAT_SUBTYPE_IEEE_FLOAT => WAVE_FORMAT_IEEE_FLOAT,
-                _ => return Err(Error::new(E_FAIL, format!("未対応の音声形式 {subtype:?}"))),
+                _ => {
+                    return Err(Error::new(
+                        E_FAIL,
+                        format!("未対応の音声形式です: {subtype:?}"),
+                    ));
+                }
             };
         }
         let format = pcm(wave, tag)?;
@@ -197,7 +208,7 @@ pub(super) fn run(device: &str, sink: &Sink) -> Result<(), String> {
         let (_, d) = devices
             .into_iter()
             .find(|(id, _)| id == device)
-            .ok_or_else(|| Error::new(E_FAIL, format!("録音デバイスが見つかりません {device}")))?;
+            .ok_or_else(|| Error::new(E_FAIL, format!("録音デバイスが見つかりません: {device}")))?;
         // SAFETY: イベントの所有者はこのスコープのみ。client と capture の解放まで閉じない。
         unsafe {
             let event = Owned::new(CreateEventW(None, false, false, None)?);

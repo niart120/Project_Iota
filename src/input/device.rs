@@ -144,16 +144,17 @@ impl Target {
             "pokecon" => (Protocol::PokeCon, Self::POKECON_RATES),
             "3ds" => (Protocol::ThreeDs, Self::THREE_DS_RATES),
             _ => {
-                return Err(
-                    invalid("protocol は ch552、pokecon、3ds のいずれかです").at("/protocol")
-                );
+                return Err(invalid(
+                    "protocol は ch552、pokecon、3ds のいずれかを指定してください",
+                )
+                .at("/protocol"));
             }
         };
         if !valid_port(&port) {
             return Err(invalid("COM1～COM65535 を指定してください").at("/port"));
         }
         if rate.is_some_and(|n| !rates.contains(&n)) {
-            return Err(invalid("この方式では指定した速度を使えません").at("/baud_rate"));
+            return Err(invalid("この通信方式では指定した通信速度を使えません").at("/baud_rate"));
         }
         Ok(Self::Serial(SerialTarget {
             protocol,

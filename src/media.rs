@@ -62,7 +62,7 @@ pub struct Device {
 #[derive(Clone, Debug, Serialize, schemars::JsonSchema, Default)]
 pub struct Devices {
     pub devices: Vec<Device>,
-    /// 取得元の一部を列挙できなかった場合の診断。空配列なら警告なし。
+    /// 一部の取得方式で列挙に失敗した場合の警告一覧。空配列なら警告なし。
     pub warnings: Vec<String>,
 }
 
@@ -89,9 +89,9 @@ enum MediaStatus {
 #[schemars(rename = "{F}Status")]
 pub struct Status<F = StreamFormat> {
     device: Option<String>,
-    /// connected のときだけ format がある。connecting と releasing では処理完了を待つ。
+    /// 機器の接続状態。connected のときだけ format が入る。connecting と releasing では完了を待つ。
     status: MediaStatus,
-    /// 解放中も異常を保持する。failed では原因を確認してから明示的に再接続する。
+    /// 直近の異常内容。解放中も保持する。failed の場合は原因を確認してから明示的に再接続する。
     error: Option<String>,
     format: Option<F>,
 }
@@ -124,7 +124,7 @@ pub struct Video {
     #[schemars(range(min = 1,max=u32::MAX))]
     height: u32,
     #[schemars(extend("exclusiveMinimum" = 0))]
-    /// 公称 FPS。一定周期の送信は保証しない。
+    /// 公称フレームレート（FPS）。一定周期での送信は保証しない。
     fps: f64,
     pixel_format: PixelFormat,
 }
@@ -207,7 +207,7 @@ impl Slots {
             if !current.track.closed() {
                 return Err(Error::new(
                     crate::Code::AlreadyConnected,
-                    "切断後に接続してください",
+                    "先に現在の取得元を切断してください",
                 ));
             }
             if current.source.releasing() {
@@ -373,7 +373,7 @@ impl Media {
         let log = self.log.clone();
         let device = session.source.device.clone();
         self.monitors.spawn(async move {
-            let error = format!("{device} {} 取得タイムアウト", kind.name());
+            let error = format!("{device} ({}) の取得がタイムアウトしました", kind.name());
             if track.watch_timeout(timeout_us, &error).await {
                 log.error(&error);
             }
@@ -435,7 +435,7 @@ impl Media {
         if !valid_device(kind, &device) {
             return Err(Error::new(
                 crate::Code::InvalidArgument,
-                "device を list から選択してください",
+                "機器一覧から取得した device を指定してください",
             ));
         }
         let [session] = self.start([kind], &device);
@@ -506,7 +506,7 @@ impl Media {
         if generation.is_some_and(|g| g != actual) {
             return Err(Error::new(
                 crate::Code::FormatChanged,
-                "形式を再取得してください",
+                "指定された接続世代が現在の世代と一致しません。形式を再取得してください",
             ));
         }
         let mut change = track.changed.subscribe();

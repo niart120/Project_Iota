@@ -302,7 +302,10 @@ impl Track {
                     return Ok(image.clone());
                 }
                 if after.is_none() {
-                    return Err(Error::new(crate::Code::NoFrame, "映像がまだ届いていません"));
+                    return Err(Error::new(
+                        crate::Code::NoFrame,
+                        "接続後、まだ画像が届いていません",
+                    ));
                 }
             }
             if wait_us == 0
@@ -313,7 +316,7 @@ impl Track {
             {
                 return Err(Error::new(
                     crate::Code::FrameNotReady,
-                    "指定時刻より後の映像が届きませんでした",
+                    "指定時刻より後の画像が届きませんでした",
                 ));
             }
         }

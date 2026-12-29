@@ -99,34 +99,52 @@ impl Config {
             &std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?,
         )
         .map_err(|e| e.to_string())?;
-        macro_rules! check {
-            ($($field:ident).+, $range:expr) => {
-                if !($range).contains(&c.$($field).+) {
-                    return Err(format!("{} = {}: expected {:?}", stringify!($($field).+), c.$($field).+, $range));
+        macro_rules! check_range {
+            ($($field:ident).+, $min:expr, $max:expr) => {
+                if !($min..=$max).contains(&c.$($field).+) {
+                    return Err(format!(
+                        "{} = {}: {}～{} の範囲で指定してください",
+                        stringify!($($field).+),
+                        c.$($field).+,
+                        $min,
+                        $max
+                    ));
                 }
             };
         }
-        check!(port, 1..=65535);
-        check!(mock_width, 16..=8192);
-        check!(mock_height, 16..=8192);
-        check!(mock_fps, 1..=240);
-        check!(max_commands, 1..=1_000_000);
-        check!(max_pending, 1..=10_000_000);
-        check!(history, 1..=1_000_000);
-        check!(wait_us, 0..=86_400_000_000i64);
-        check!(timeout_us, 1..=86_400_000_000i64);
-        check!(audio_buffer_us, 1..=60_000_000);
-        check!(shutdown_us, 1..=86_400_000_000i64);
-        check!(max_width, 1..=u32::MAX);
-        check!(max_height, 1..=u32::MAX);
-        check!(max_captures, 1..=1024);
-        check!(log.files, 1..=100000);
-        check!(log.runs, 0..=100000);
-        check!(log.diagnostics_bytes, 1..);
-        check!(log.access_bytes, 1..);
-        check!(log.events_bytes, 1..);
+        macro_rules! check_min {
+            ($($field:ident).+, $min:expr) => {
+                if c.$($field).+ < $min {
+                    return Err(format!(
+                        "{} = {}: {} 以上で指定してください",
+                        stringify!($($field).+),
+                        c.$($field).+,
+                        $min
+                    ));
+                }
+            };
+        }
+        check_range!(port, 1, 65535);
+        check_range!(mock_width, 16, 8192);
+        check_range!(mock_height, 16, 8192);
+        check_range!(mock_fps, 1, 240);
+        check_range!(max_commands, 1, 1_000_000);
+        check_range!(max_pending, 1, 10_000_000);
+        check_range!(history, 1, 1_000_000);
+        check_range!(wait_us, 0, 86_400_000_000i64);
+        check_range!(timeout_us, 1, 86_400_000_000i64);
+        check_range!(audio_buffer_us, 1, 60_000_000);
+        check_range!(shutdown_us, 1, 86_400_000_000i64);
+        check_range!(max_width, 1, u32::MAX);
+        check_range!(max_height, 1, u32::MAX);
+        check_range!(max_captures, 1, 1024);
+        check_range!(log.files, 1, 100000);
+        check_range!(log.runs, 0, 100000);
+        check_min!(log.diagnostics_bytes, 1);
+        check_min!(log.access_bytes, 1);
+        check_min!(log.events_bytes, 1);
         if c.log.path.as_os_str().is_empty() {
-            return Err("log.path: empty path".into());
+            return Err("log.path に空文字は指定できません".into());
         }
         c.log.path = path.parent().unwrap().join(c.log.path);
         use crate::media::Kind;
@@ -136,7 +154,7 @@ impl Config {
             {
                 let kind = kind.name();
                 return Err(format!(
-                    "{kind} = {d:?}: expected mock or device from {kind}/list"
+                    "{kind} = {d:?}: mock または {kind}/list の device を指定してください"
                 ));
             }
         }

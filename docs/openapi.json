@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "IOTA HTTP API",
-    "description": "同じ PC 上の IOTA に接続する。認証や事前セッションは不要。最初に `POST /api/v1/status` に `{}` を送り、接続状態と上限を確認する。\n\n**接続と共有範囲**\n\n- `Host` は `127.0.0.1` または `localhost` と待受ポートを使う。`Origin` は省略するか、同じ待受先の HTTP オリジンを使う。CORS で外部サイトには公開しない。\n- 全クライアントが機器・押下状態・予約を共有する。通信を切っても受理済みの予約と押下は残る。\n\n**要求と応答**\n\n- POST の本文は `application/json` のオブジェクト（最大 4 MiB）。引数がなくても `{}` を送る。未知の項目、重複キー、明示的な `null` は送らない。\n- 整数は小数点や指数を使わず、ゼロは `0` と書く。時刻と時間は符号付き 64 ビットの整数マイクロ秒。JavaScript では安全な整数の範囲に注意する。\n- 応答の未知の項目は読み飛ばす。再利用できる `State` と `InputTarget` の項目は固定。\n- エラーは `application/problem+json` の `code` で判定する。掲載例にないエラーや入力終了理由もあり得る。実行状況が不明な入力を自動再送しない。",
+    "description": "同じ PC 上の IOTA に接続する。認証や事前セッションは不要。最初に `POST /api/v1/status` に `{}` を送り、接続状態と上限を確認する。\n\n**接続と共有範囲**\n\n- `Host` は `127.0.0.1` または `localhost` と待受ポートを使う。`Origin` は省略するか、同じ待受先の HTTP オリジンを使う。CORS で外部サイトには公開しない。\n- 全クライアントが機器・押下状態・予約を共有する。通信を切っても受理済みの予約と押下は残る。\n\n**要求と応答**\n\n- POST の本文は `application/json` のオブジェクト（最大 4 MiB）。引数がなくても `{}` を送る。未知の項目、重複キー、明示的な `null` は送らない。\n- 整数は小数点・指数・負のゼロ（`-0`）を使わず、0 はそのまま `0` と書く。時刻と時間は符号付き 64 ビットの整数マイクロ秒。JavaScript では安全な整数の範囲に注意する。\n- 応答の未知の項目は読み飛ばす。`State` は `replace` に、`InputTarget` は `/input/connect` にそのまま渡せるため、この 2 型には項目を追加しない。\n- エラーは `application/problem+json` の `code` で判定する。掲載例にないエラーや入力終了理由もあり得る。実行状況が不明な入力を自動再送しない。",
     "license": {
       "name": "MIT",
       "identifier": "MIT"
@@ -26,7 +26,7 @@
           "audio"
         ],
         "summary": "音声の取得を開始する",
-        "description": "list の device で指定する。接続中の切り替えには先に disconnect を呼ぶ。異常終了後の接続は明示的にやり直す。",
+        "description": "`/audio/list` で得た `device` を指定して取得を開始する。すでに接続済みの場合は先に `/audio/disconnect` を呼ぶ。異常終了後は明示的に再接続する。",
         "operationId": "audio_connect",
         "requestBody": {
           "content": {
@@ -47,7 +47,7 @@
         },
         "responses": {
           "200": {
-            "description": "音声の取得を開始する。",
+            "description": "接続後の音声機器の状態。",
             "content": {
               "application/json": {
                 "schema": {
@@ -156,7 +156,7 @@
             "$ref": "#/components/responses/internal"
           },
           "503": {
-            "description": "`shutting_down` サーバーは終了処理中です。\n\n`device_error` 機器の状態と診断ログを確認してください。",
+            "description": "`shutting_down` サーバーの終了処理を開始したため、要求を受け付けられません。\n\n`device_error` 機器の状態と診断ログを確認してください。",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -175,7 +175,7 @@
                   "shutting_down": {
                     "value": {
                       "code": "shutting_down",
-                      "detail": "サーバーは終了処理中です。",
+                      "detail": "サーバーの終了処理を開始したため、要求を受け付けられません。",
                       "status": 503,
                       "title": "サーバーは終了処理中です",
                       "type": "urn:iota:shutting_down"
@@ -204,7 +204,7 @@
           "audio"
         ],
         "summary": "音声の取得と配信を停止する",
-        "description": "指定系統のストリームを終了する。同じ Ponkan の別系統が取得中なら機器の接続を維持する。\n成功時は対象世代の切断結果を返す。解放待ちで取得側が失敗を報告した場合は device_error、期限を超えた場合は release_timeout。最新の接続状態は status で確認する。",
+        "description": "音声の取得と連続配信を終了する。同じ Ponkan で映像側が取得中であれば機器の接続を維持する。\n成功時は切断処理を行った世代の未接続状態を返すため、並行して再接続された可能性がある場合は `/audio/status` で最新状態を確認する。解放待ちで取得側が失敗した場合は `device_error`、待機期限を超えた場合は `release_timeout` を返す。",
         "operationId": "audio_disconnect",
         "requestBody": {
           "content": {
@@ -219,7 +219,7 @@
         },
         "responses": {
           "200": {
-            "description": "音声の取得と配信を停止する。",
+            "description": "切断後の音声機器の状態。",
             "content": {
               "application/json": {
                 "schema": {
@@ -257,7 +257,7 @@
             "$ref": "#/components/responses/internal"
           },
           "503": {
-            "description": "`shutting_down` サーバーは終了処理中です。\n\n`release_timeout` 機器の解放待ちが上限に達しました。\n\n`device_error` 機器の状態と診断ログを確認してください。",
+            "description": "`shutting_down` サーバーの終了処理を開始したため、要求を受け付けられません。\n\n`release_timeout` 機器解放の待機時間が上限を超えました。\n\n`device_error` 機器の状態と診断ログを確認してください。",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -276,7 +276,7 @@
                   "release_timeout": {
                     "value": {
                       "code": "release_timeout",
-                      "detail": "機器の解放待ちが上限に達しました。",
+                      "detail": "機器解放の待機時間が上限を超えました。",
                       "status": 503,
                       "title": "機器解放の待機時間を超えました",
                       "type": "urn:iota:release_timeout"
@@ -285,7 +285,7 @@
                   "shutting_down": {
                     "value": {
                       "code": "shutting_down",
-                      "detail": "サーバーは終了処理中です。",
+                      "detail": "サーバーの終了処理を開始したため、要求を受け付けられません。",
                       "status": 503,
                       "title": "サーバーは終了処理中です",
                       "type": "urn:iota:shutting_down"
@@ -314,7 +314,7 @@
           "audio"
         ],
         "summary": "音声の形式と接続世代を取得する",
-        "description": "配信開始前に形式を確認し、generation の値を audio/stream のクエリーに渡す。",
+        "description": "連続配信を開始する前に形式を確認し、`generation` の値を `/audio/stream` のクエリに渡す。",
         "operationId": "audio_format",
         "requestBody": {
           "content": {
@@ -329,7 +329,7 @@
         },
         "responses": {
           "200": {
-            "description": "音声の形式と接続世代を取得する。",
+            "description": "現在の音声形式と接続世代。",
             "content": {
               "application/json": {
                 "schema": {
@@ -409,7 +409,7 @@
           "audio"
         ],
         "summary": "音声の取得元を列挙する",
-        "description": "機器名と接続用の device を返す。warnings があれば候補が一部欠けている場合がある。",
+        "description": "表示名 `name` と接続用識別子 `device` の一覧を返す。`warnings` が空でない場合は、一部の取得方式で列挙に失敗し候補が欠けている可能性がある。",
         "operationId": "audio_list",
         "requestBody": {
           "content": {
@@ -424,7 +424,7 @@
         },
         "responses": {
           "200": {
-            "description": "音声の取得元を列挙する。",
+            "description": "検出した音声の取得元一覧と列挙時の警告。",
             "content": {
               "application/json": {
                 "schema": {
@@ -465,7 +465,7 @@
             "$ref": "#/components/responses/internal"
           },
           "503": {
-            "description": "`shutting_down` サーバーは終了処理中です。\n\n`enumeration_timeout` 機器の列挙待ちが上限に達しました。\n\n`device_error` 機器の状態と診断ログを確認してください。",
+            "description": "`shutting_down` サーバーの終了処理を開始したため、要求を受け付けられません。\n\n`enumeration_timeout` 機器列挙の待機時間が上限を超えました。\n\n`device_error` 機器の状態と診断ログを確認してください。",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -484,7 +484,7 @@
                   "enumeration_timeout": {
                     "value": {
                       "code": "enumeration_timeout",
-                      "detail": "機器の列挙待ちが上限に達しました。",
+                      "detail": "機器列挙の待機時間が上限を超えました。",
                       "status": 503,
                       "title": "機器列挙の待機時間を超えました",
                       "type": "urn:iota:enumeration_timeout"
@@ -493,7 +493,7 @@
                   "shutting_down": {
                     "value": {
                       "code": "shutting_down",
-                      "detail": "サーバーは終了処理中です。",
+                      "detail": "サーバーの終了処理を開始したため、要求を受け付けられません。",
                       "status": 503,
                       "title": "サーバーは終了処理中です",
                       "type": "urn:iota:shutting_down"
@@ -522,7 +522,7 @@
           "audio"
         ],
         "summary": "音声の接続状態を確認する",
-        "description": "status で接続中・利用可能・解放中・異常・未接続を区別する。取得停止中は format が null になり、異常の詳細は error に残る。",
+        "description": "`status` で `connecting`（接続処理中）・`connected`（接続済み）・`releasing`（解放中）・`failed`（異常）・`disconnected`（未接続）を区別する。取得停止中は `format` が `null` になり、異常の詳細は `error` に残る。",
         "operationId": "audio_status",
         "requestBody": {
           "content": {
@@ -537,7 +537,7 @@
         },
         "responses": {
           "200": {
-            "description": "音声の接続状態を確認する。",
+            "description": "現在の音声機器の状態。",
             "content": {
               "application/json": {
                 "schema": {
@@ -601,13 +601,13 @@
           "audio"
         ],
         "summary": "音声の連続配信を受け取る",
-        "description": "PCM をチャンネル交互に送る。`s16le` では 1 サンプル組が `2 × channels` バイト。未送信分が保持時間を超えると古いデータを破棄する。本文中にヘッダーや時刻は付かない。\n\n本文は逐次読み取り、HTTP チャンクをまたいで組み立てる。配信終了時は末尾の不完全なデータを捨てる。終了時や `409 format_changed` では接続状態を確認し、`/audio/format` で形式と世代を再取得する。",
+        "description": "PCM をチャンネル交互に送る。`s16le` では全チャンネル 1 サンプル分（1 サンプル組）が `2 × channels` バイトになる。未送信分が保持時間を超えると古いデータから破棄する。本文中にヘッダーや時刻は付かない。\n\n本文は一括読み込みせず逐次読み取り、HTTP チャンクをまたいでサンプル組単位に組み立てる。配信終了時は末尾の不完全なデータを捨てる。終了時や `409 format_changed` では `/audio/status` で接続状態を確認し、`/audio/format` で形式と接続世代を再取得する。",
         "operationId": "audio_stream",
         "parameters": [
           {
             "name": "generation",
             "in": "query",
-            "description": "format で得た値を URL エンコードして指定する。省略時は接続時点の世代。",
+            "description": "`/video/format` または `/audio/format` で得た接続世代を URL エンコードして指定する。省略時は接続時点の世代を使う。",
             "required": false,
             "schema": {
               "type": "string",
@@ -617,7 +617,7 @@
         ],
         "responses": {
           "200": {
-            "description": "連続配信を受け取る。",
+            "description": "生の映像または音声バイト列の連続配信。",
             "headers": {
               "X-Iota-Generation": {
                 "$ref": "#/components/headers/Generation"
@@ -662,7 +662,7 @@
                       "code": "format_changed",
                       "detail": "異なる接続世代です。形式を取得し直してください。",
                       "status": 409,
-                      "title": "配信の世代が変わりました",
+                      "title": "接続世代が変わりました",
                       "type": "urn:iota:format_changed"
                     }
                   }
@@ -694,8 +694,8 @@
         "tags": [
           "server"
         ],
-        "summary": "サーバー時計を読む",
-        "description": "現在の QPC をマイクロ秒で返す。`start_us`、`at_us`、`sent_us`、`after_us` と同じ PC の単調増加時計を使う。\n例の `now_us = 4800000` から 200 ms 後に送る場合は `at_us = 5000000`。過去の予定は速やかに送信されるため、通信と受付の時間を見込む。",
+        "summary": "サーバー時計を取得する",
+        "description": "この PC の単調増加時計（QPC）の現在値をマイクロ秒で返す。`start_us`・`at_us`・`sent_us`・`after_us` と同じ時計基準を使い、現実の日時とは関係しない。\n例の `now_us = 4800000` から 200 ms 後に送る場合は `at_us = 5000000` を指定する。すでに予定時刻を過ぎている命令は送信順に従って速やかに送信されるため、通信と受付にかかる時間を見込んで指定する。",
         "operationId": "clock",
         "requestBody": {
           "content": {
@@ -710,7 +710,7 @@
         },
         "responses": {
           "200": {
-            "description": "サーバー時計を読む。",
+            "description": "現在のサーバー時計（QPC）。",
             "content": {
               "application/json": {
                 "schema": {
@@ -767,7 +767,7 @@
           "input"
         ],
         "summary": "操作列の実行終了まで待つ",
-        "description": "待機上限はない。HTTP 200 でも取消や送信失敗があり得るため `status` と `sent` を確認する。結果は再照会できない。個別に照会・取消する場合は `/input/dispatch` を使う。\n\n各行で `patch`（差分）か `replace`（全置換）を指定する。全行に `at_us` を指定する絶対列と、開始からの経過時間 `offset_us`（省略時 0）を使う相対列は混在できない。\n`hold_us` はその行の予定時刻を基準に非中立要素だけの解除を予約する。未対応操作や予約枠不足があれば全体を拒否する。受付後の通信切断で予約は消えない。\n\n例では A の押下と 80 ms 後の自動解除で計 2 命令。失敗例では押下の送信だけが成功している。",
+        "description": "待機時間に上限はない。HTTP 200 でも取消や送信失敗があり得るため、`status` と `sent` を必ず確認する。結果は完了履歴に保存せず再照会できないため、個別に照会・取消する場合は `/input/dispatch` を使う。\n\n各行では `patch`（差分）か `replace`（全置換）のどちらか一方を指定する。全行に `at_us` を指定する絶対時刻指定と、開始予定からの経過時間 `offset_us`（省略時は `0`）を使う相対時刻指定は混在できない。\n`hold_us` を指定すると、その行の予定時刻を基準に、押下するボタン・中心以外の方向キーとスティック・接触中のタッチ（`[0, 0]` を含む）をまとめて解除する命令を予約する。解除だけの行には指定できない。未対応の操作や予約枠の不足があれば要求全体を拒否する。受付後に通信を切断しても予約は消えない。\n\n例では A の押下と 80 ms 後の自動解除で計 2 命令になる。失敗例では押下の送信だけが成功している。",
         "operationId": "input_act",
         "requestBody": {
           "content": {
@@ -798,7 +798,7 @@
         },
         "responses": {
           "200": {
-            "description": "操作列の実行終了まで待つ。",
+            "description": "操作列の実行結果。",
             "content": {
               "application/json": {
                 "schema": {
@@ -842,7 +842,7 @@
             }
           },
           "400": {
-            "description": "`invalid_argument` 本文・引数・値の組み合わせが不正です。\n\n`command_limit_exceeded` 展開後の命令数が要求上限または予約総容量を超えます。操作列を短くしてください。",
+            "description": "`invalid_argument` 本文・引数・値の組み合わせが不正です。\n\n`command_limit_exceeded` 展開後の命令数が要求上限または予約枠の上限を超えています。操作列を短くしてください。",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -852,7 +852,7 @@
                   "command_limit_exceeded": {
                     "value": {
                       "code": "command_limit_exceeded",
-                      "detail": "展開後の命令数が要求上限または予約総容量を超えます。操作列を短くしてください。",
+                      "detail": "展開後の命令数が要求上限または予約枠の上限を超えています。操作列を短くしてください。",
                       "status": 400,
                       "title": "命令数の上限を超えています",
                       "type": "urn:iota:command_limit_exceeded"
@@ -878,7 +878,7 @@
             "$ref": "#/components/responses/method_not_allowed"
           },
           "409": {
-            "description": "`instance_mismatch` 指定された起動と一致しません。条件を外したり ID を差し替えたりして自動再送しないでください。\n\n`unsupported_input` 接続機器の対応機能を status の input.capabilities で確認してください。\n\n`disconnected` 機器が未接続、または処理中に切断されました。\n\n`queue_full` 展開後の命令が予約の空き枠に収まりません。",
+            "description": "`instance_mismatch` 指定された起動 ID と一致しません。条件を外したり起動 ID を差し替えたりして自動再送しないでください。\n\n`unsupported_input` 接続機器の対応機能を status の input.capabilities で確認してください。\n\n`disconnected` 機器が未接続、または処理中に切断されました。\n\n`queue_full` 展開後の命令が予約の空き枠に収まりません。",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -897,10 +897,10 @@
                   "instance_mismatch": {
                     "value": {
                       "code": "instance_mismatch",
-                      "detail": "指定された起動と一致しません。条件を外したり ID を差し替えたりして自動再送しないでください。",
+                      "detail": "指定された起動 ID と一致しません。条件を外したり起動 ID を差し替えたりして自動再送しないでください。",
                       "pointer": "/instance_id",
                       "status": 409,
-                      "title": "IOTA の起動識別子が一致しません",
+                      "title": "IOTA の起動 ID が一致しません",
                       "type": "urn:iota:instance_mismatch"
                     }
                   },
@@ -957,7 +957,7 @@
           "input"
         ],
         "summary": "指定した要求の未送信命令を取り消す",
-        "description": "`dispatch` が返した `request_id` を指定する。例では A の押下だけが送信済みで、自動解除の取消後も A は押されたままになる。終了済みなら保持中の結果を返す。全入力を解除するには `/input/stop` を使う。",
+        "description": "`/input/dispatch` が返した `request_id` を指定する。例では A の押下だけが送信済みで、自動解除の取消後も A は押されたままになる。終了済みなら保持中の結果を返す。全入力を解除するには `/input/stop` を使う。",
         "operationId": "input_cancel",
         "requestBody": {
           "content": {
@@ -979,7 +979,7 @@
         },
         "responses": {
           "200": {
-            "description": "指定した要求の未送信命令を取り消す。",
+            "description": "対象要求の取消結果または終了済みの結果。",
             "content": {
               "application/json": {
                 "schema": {
@@ -1014,7 +1014,7 @@
             "$ref": "#/components/responses/forbidden"
           },
           "404": {
-            "description": "`request_not_found` 未登録、保持件数の範囲外、同期完了済み、または以前の起動の操作 ID です。",
+            "description": "`request_not_found` 未登録、保持件数の範囲外、同期実行で完了済み、または以前の起動の要求 ID です。",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1024,7 +1024,7 @@
                   "request_not_found": {
                     "value": {
                       "code": "request_not_found",
-                      "detail": "未登録、保持件数の範囲外、同期完了済み、または以前の起動の操作 ID です。",
+                      "detail": "未登録、保持件数の範囲外、同期実行で完了済み、または以前の起動の要求 ID です。",
                       "status": 404,
                       "title": "非同期要求が見つかりません",
                       "type": "urn:iota:request_not_found"
@@ -1038,7 +1038,7 @@
             "$ref": "#/components/responses/method_not_allowed"
           },
           "409": {
-            "description": "`instance_mismatch` 指定された起動と一致しません。条件を外したり ID を差し替えたりして自動再送しないでください。",
+            "description": "`instance_mismatch` 指定された起動 ID と一致しません。条件を外したり起動 ID を差し替えたりして自動再送しないでください。",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1048,10 +1048,10 @@
                   "instance_mismatch": {
                     "value": {
                       "code": "instance_mismatch",
-                      "detail": "指定された起動と一致しません。条件を外したり ID を差し替えたりして自動再送しないでください。",
+                      "detail": "指定された起動 ID と一致しません。条件を外したり起動 ID を差し替えたりして自動再送しないでください。",
                       "pointer": "/instance_id",
                       "status": 409,
-                      "title": "IOTA の起動識別子が一致しません",
+                      "title": "IOTA の起動 ID が一致しません",
                       "type": "urn:iota:instance_mismatch"
                     }
                   }
@@ -1114,7 +1114,7 @@
         },
         "responses": {
           "200": {
-            "description": "全要求の未送信命令を取り消す。",
+            "description": "取り消した要求数と起動 ID。",
             "content": {
               "application/json": {
                 "schema": {
@@ -1141,7 +1141,7 @@
             "$ref": "#/components/responses/method_not_allowed"
           },
           "409": {
-            "description": "`instance_mismatch` 指定された起動と一致しません。条件を外したり ID を差し替えたりして自動再送しないでください。",
+            "description": "`instance_mismatch` 指定された起動 ID と一致しません。条件を外したり起動 ID を差し替えたりして自動再送しないでください。",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1151,10 +1151,10 @@
                   "instance_mismatch": {
                     "value": {
                       "code": "instance_mismatch",
-                      "detail": "指定された起動と一致しません。条件を外したり ID を差し替えたりして自動再送しないでください。",
+                      "detail": "指定された起動 ID と一致しません。条件を外したり起動 ID を差し替えたりして自動再送しないでください。",
                       "pointer": "/instance_id",
                       "status": 409,
-                      "title": "IOTA の起動識別子が一致しません",
+                      "title": "IOTA の起動 ID が一致しません",
                       "type": "urn:iota:instance_mismatch"
                     }
                   }
@@ -1193,7 +1193,7 @@
           "input"
         ],
         "summary": "入力機器に接続する",
-        "description": "接続時に全解除を送信する。ポートとファームウェアを確認してから実行する。既に接続している場合は先に input/disconnect を呼ぶ。",
+        "description": "接続時に全解除フレームを送信する。ポートと通信方式を確認してから実行する。すでに接続済みの場合は、先に `/input/disconnect` を呼ぶ。",
         "operationId": "input_connect",
         "requestBody": {
           "content": {
@@ -1227,7 +1227,7 @@
         },
         "responses": {
           "200": {
-            "description": "入力機器に接続する。",
+            "description": "接続後の入力機器の状態。",
             "content": {
               "application/json": {
                 "schema": {
@@ -1357,7 +1357,7 @@
             "$ref": "#/components/responses/internal"
           },
           "503": {
-            "description": "`shutting_down` サーバーは終了処理中です。\n\n`device_error` 機器の状態と診断ログを確認してください。",
+            "description": "`shutting_down` サーバーの終了処理を開始したため、要求を受け付けられません。\n\n`device_error` 機器の状態と診断ログを確認してください。",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1376,7 +1376,7 @@
                   "shutting_down": {
                     "value": {
                       "code": "shutting_down",
-                      "detail": "サーバーは終了処理中です。",
+                      "detail": "サーバーの終了処理を開始したため、要求を受け付けられません。",
                       "status": 503,
                       "title": "サーバーは終了処理中です",
                       "type": "urn:iota:shutting_down"
@@ -1404,8 +1404,8 @@
         "tags": [
           "input"
         ],
-        "summary": "入力機器を解放する",
-        "description": "全予約を取り消し、ニュートラルへの復帰を試みて切断する。映像・音声は停止しない。未接続でも成功し、直前の異常表示を消す。",
+        "summary": "入力機器を切断する",
+        "description": "全予約を取り消し、全解除フレームの送信を試みてから切断する。映像・音声の取得と配信は停止しない。未接続でも成功し、直前の異常状態と `error` を解消する。",
         "operationId": "input_disconnect",
         "requestBody": {
           "content": {
@@ -1420,7 +1420,7 @@
         },
         "responses": {
           "200": {
-            "description": "入力機器を解放する。",
+            "description": "切断後の入力機器の状態。",
             "content": {
               "application/json": {
                 "schema": {
@@ -1460,7 +1460,7 @@
             "$ref": "#/components/responses/internal"
           },
           "503": {
-            "description": "`shutting_down` サーバーは終了処理中です。\n\n`device_error` 機器の状態と診断ログを確認してください。",
+            "description": "`shutting_down` サーバーの終了処理を開始したため、要求を受け付けられません。\n\n`device_error` 機器の状態と診断ログを確認してください。",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1479,7 +1479,7 @@
                   "shutting_down": {
                     "value": {
                       "code": "shutting_down",
-                      "detail": "サーバーは終了処理中です。",
+                      "detail": "サーバーの終了処理を開始したため、要求を受け付けられません。",
                       "status": 503,
                       "title": "サーバーは終了処理中です",
                       "type": "urn:iota:shutting_down"
@@ -1507,8 +1507,8 @@
         "tags": [
           "input"
         ],
-        "summary": "操作列を予約して ID を受け取る",
-        "description": "受付後すぐに `request_id` と開始予定時刻を返す。送信結果は `/input/poll` で確認する。個別取消には `/input/cancel` を使う。\n\n各行で `patch`（差分）か `replace`（全置換）を指定する。全行に `at_us` を指定する絶対列と、開始からの経過時間 `offset_us`（省略時 0）を使う相対列は混在できない。\n`hold_us` はその行の予定時刻を基準に非中立要素だけの解除を予約する。未対応操作や予約枠不足があれば全体を拒否する。受付後の通信切断で予約は消えない。\n\n絶対時刻の例は `/clock` の値をもとに時刻を置き換える。相対時刻の例では A を 80 ms 押し、開始から 120 ms 後に B を 80 ms 押す。自動解除を含めて 4 命令になる。",
+        "summary": "操作列を予約して要求 ID を受け取る",
+        "description": "受付後すぐに `request_id` と開始予定時刻を返す。送信結果は `/input/poll` で確認し、個別取消には `/input/cancel` を使う。\n\n各行では `patch`（差分）か `replace`（全置換）のどちらか一方を指定する。全行に `at_us` を指定する絶対時刻指定と、開始予定からの経過時間 `offset_us`（省略時は `0`）を使う相対時刻指定は混在できない。\n`hold_us` を指定すると、その行の予定時刻を基準に、押下するボタン・中心以外の方向キーとスティック・接触中のタッチ（`[0, 0]` を含む）をまとめて解除する命令を予約する。解除だけの行には指定できない。未対応の操作や予約枠の不足があれば要求全体を拒否する。受付後に通信を切断しても予約は消えない。\n\n絶対時刻の例では、`at_us` を `/clock` の現在値をもとに書き換えて使う。相対時刻の例では A を 80 ms 押し、開始から 120 ms 後に B を 80 ms 押す。自動解除を含めて 4 命令に展開される。",
         "operationId": "input_dispatch",
         "requestBody": {
           "content": {
@@ -1586,7 +1586,7 @@
         },
         "responses": {
           "200": {
-            "description": "操作列を予約して ID を受け取る。",
+            "description": "受付結果（要求 ID と開始予定時刻）。",
             "content": {
               "application/json": {
                 "schema": {
@@ -1605,7 +1605,7 @@
             }
           },
           "400": {
-            "description": "`invalid_argument` 本文・引数・値の組み合わせが不正です。\n\n`command_limit_exceeded` 展開後の命令数が要求上限または予約総容量を超えます。操作列を短くしてください。",
+            "description": "`invalid_argument` 本文・引数・値の組み合わせが不正です。\n\n`command_limit_exceeded` 展開後の命令数が要求上限または予約枠の上限を超えています。操作列を短くしてください。",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1615,7 +1615,7 @@
                   "command_limit_exceeded": {
                     "value": {
                       "code": "command_limit_exceeded",
-                      "detail": "展開後の命令数が要求上限または予約総容量を超えます。操作列を短くしてください。",
+                      "detail": "展開後の命令数が要求上限または予約枠の上限を超えています。操作列を短くしてください。",
                       "status": 400,
                       "title": "命令数の上限を超えています",
                       "type": "urn:iota:command_limit_exceeded"
@@ -1641,7 +1641,7 @@
             "$ref": "#/components/responses/method_not_allowed"
           },
           "409": {
-            "description": "`instance_mismatch` 指定された起動と一致しません。条件を外したり ID を差し替えたりして自動再送しないでください。\n\n`unsupported_input` 接続機器の対応機能を status の input.capabilities で確認してください。\n\n`disconnected` 機器が未接続、または処理中に切断されました。\n\n`queue_full` 展開後の命令が予約の空き枠に収まりません。",
+            "description": "`instance_mismatch` 指定された起動 ID と一致しません。条件を外したり起動 ID を差し替えたりして自動再送しないでください。\n\n`unsupported_input` 接続機器の対応機能を status の input.capabilities で確認してください。\n\n`disconnected` 機器が未接続、または処理中に切断されました。\n\n`queue_full` 展開後の命令が予約の空き枠に収まりません。",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1660,10 +1660,10 @@
                   "instance_mismatch": {
                     "value": {
                       "code": "instance_mismatch",
-                      "detail": "指定された起動と一致しません。条件を外したり ID を差し替えたりして自動再送しないでください。",
+                      "detail": "指定された起動 ID と一致しません。条件を外したり起動 ID を差し替えたりして自動再送しないでください。",
                       "pointer": "/instance_id",
                       "status": 409,
-                      "title": "IOTA の起動識別子が一致しません",
+                      "title": "IOTA の起動 ID が一致しません",
                       "type": "urn:iota:instance_mismatch"
                     }
                   },
@@ -1720,7 +1720,7 @@
           "input"
         ],
         "summary": "シリアルポートを列挙する",
-        "description": "ポートを開かずに候補を返す。VID や PID からファームウェアは判定しない。mock_available が true なら模擬入力にも接続できる。",
+        "description": "ポートを開かずにシリアルポート候補を返す。VID や PID からファームウェアは判定しない。`mock_available` が `true` なら模擬機器にも接続できる。",
         "operationId": "input_list",
         "requestBody": {
           "content": {
@@ -1735,7 +1735,7 @@
         },
         "responses": {
           "200": {
-            "description": "シリアルポートを列挙する。",
+            "description": "検出したシリアルポートの一覧と模擬機器の利用可否。",
             "content": {
               "application/json": {
                 "schema": {
@@ -1778,7 +1778,7 @@
             "$ref": "#/components/responses/internal"
           },
           "503": {
-            "description": "`shutting_down` サーバーは終了処理中です。\n\n`enumeration_timeout` 機器の列挙待ちが上限に達しました。\n\n`device_error` 機器の状態と診断ログを確認してください。",
+            "description": "`shutting_down` サーバーの終了処理を開始したため、要求を受け付けられません。\n\n`enumeration_timeout` 機器列挙の待機時間が上限を超えました。\n\n`device_error` 機器の状態と診断ログを確認してください。",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1797,7 +1797,7 @@
                   "enumeration_timeout": {
                     "value": {
                       "code": "enumeration_timeout",
-                      "detail": "機器の列挙待ちが上限に達しました。",
+                      "detail": "機器列挙の待機時間が上限を超えました。",
                       "status": 503,
                       "title": "機器列挙の待機時間を超えました",
                       "type": "urn:iota:enumeration_timeout"
@@ -1806,7 +1806,7 @@
                   "shutting_down": {
                     "value": {
                       "code": "shutting_down",
-                      "detail": "サーバーは終了処理中です。",
+                      "detail": "サーバーの終了処理を開始したため、要求を受け付けられません。",
                       "status": 503,
                       "title": "サーバーは終了処理中です",
                       "type": "urn:iota:shutting_down"
@@ -1834,8 +1834,8 @@
         "tags": [
           "input"
         ],
-        "summary": "操作の進捗または完了結果を取得する",
-        "description": "`dispatch` が返した `request_id` を指定する。`wait_us` の省略時と 0 は即時応答。待機満了でも操作は継続し、`pending` または `running` なら同じ ID で再照会できる。\n\n`completed`、`cancelled`、`failed` は終了状態。`sent_us` は送信できた分の PC 側の送信開始時刻。終了結果は完了順に `limits.history` 件まで保持する。",
+        "summary": "操作の進捗または終了結果を取得する",
+        "description": "`/input/dispatch` が返した `request_id` を指定する。`wait_us` の省略時と `0` は待たずに現在の状態を返す。待機時間が満了しても操作は継続し、`pending` または `running` なら同じ `request_id` で再照会できる。\n\n`completed`・`cancelled`・`failed` は終了状態を示す。`sent_us` は送信に成功した各命令の PC 側送信開始時刻。終了結果は終了順に `limits.history` 件まで保持する。",
         "operationId": "input_poll",
         "requestBody": {
           "content": {
@@ -1858,7 +1858,7 @@
         },
         "responses": {
           "200": {
-            "description": "操作の進捗または完了結果を取得する。",
+            "description": "対象要求の進捗または終了結果。",
             "content": {
               "application/json": {
                 "schema": {
@@ -1939,7 +1939,7 @@
             "$ref": "#/components/responses/forbidden"
           },
           "404": {
-            "description": "`request_not_found` 未登録、保持件数の範囲外、同期完了済み、または以前の起動の操作 ID です。",
+            "description": "`request_not_found` 未登録、保持件数の範囲外、同期実行で完了済み、または以前の起動の要求 ID です。",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1949,7 +1949,7 @@
                   "request_not_found": {
                     "value": {
                       "code": "request_not_found",
-                      "detail": "未登録、保持件数の範囲外、同期完了済み、または以前の起動の操作 ID です。",
+                      "detail": "未登録、保持件数の範囲外、同期実行で完了済み、または以前の起動の要求 ID です。",
                       "status": 404,
                       "title": "非同期要求が見つかりません",
                       "type": "urn:iota:request_not_found"
@@ -1963,7 +1963,7 @@
             "$ref": "#/components/responses/method_not_allowed"
           },
           "409": {
-            "description": "`instance_mismatch` 指定された起動と一致しません。条件を外したり ID を差し替えたりして自動再送しないでください。",
+            "description": "`instance_mismatch` 指定された起動 ID と一致しません。条件を外したり起動 ID を差し替えたりして自動再送しないでください。",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1973,10 +1973,10 @@
                   "instance_mismatch": {
                     "value": {
                       "code": "instance_mismatch",
-                      "detail": "指定された起動と一致しません。条件を外したり ID を差し替えたりして自動再送しないでください。",
+                      "detail": "指定された起動 ID と一致しません。条件を外したり起動 ID を差し替えたりして自動再送しないでください。",
                       "pointer": "/instance_id",
                       "status": 409,
-                      "title": "IOTA の起動識別子が一致しません",
+                      "title": "IOTA の起動 ID が一致しません",
                       "type": "urn:iota:instance_mismatch"
                     }
                   }
@@ -2014,8 +2014,8 @@
         "tags": [
           "input"
         ],
-        "summary": "現在の入力と残りの命令数を確認する",
-        "description": "status は接続状態。target は実効速度を含む再接続用引数。state.buttons は押下中のボタンを示す。利用可能な操作は capabilities で確認する。未接続時は state と capabilities が null になる。",
+        "summary": "入力機器の状態と未送信命令数を確認する",
+        "description": "`status` は接続状態を示す。`target` は実効速度を含む接続設定で、再接続時の `/input/connect` にそのまま渡せる。`state.buttons` は押下中のボタンを示し、利用可能な操作は `capabilities` で確認する。未接続時は `state` と `capabilities` が `null` になる。",
         "operationId": "input_status",
         "requestBody": {
           "content": {
@@ -2030,7 +2030,7 @@
         },
         "responses": {
           "200": {
-            "description": "現在の入力と残りの命令数を確認する。",
+            "description": "現在の入力機器の状態。",
             "content": {
               "application/json": {
                 "schema": {
@@ -2143,7 +2143,7 @@
           "input"
         ],
         "summary": "全入力を解除して全予約を取り消す",
-        "description": "全クライアントの予約を取り消し、接続中なら `cancelled` が 0 でも全解除を送信する。取消と全解除の間に他の入力は挟まない。未接続でも成功する。接続は維持し、停止後も新しい要求を受け付ける。",
+        "description": "全クライアントの予約を取り消し、接続済みであれば `cancelled` が `0` でも全解除フレームを送信する。取消と全解除の間に他の入力は挟まない。未接続でも成功する。接続は維持し、停止後も新しい要求を受け付ける。",
         "operationId": "input_stop",
         "requestBody": {
           "content": {
@@ -2167,7 +2167,7 @@
         },
         "responses": {
           "200": {
-            "description": "全入力を解除して全予約を取り消す。",
+            "description": "取り消した要求数と起動 ID。",
             "content": {
               "application/json": {
                 "schema": {
@@ -2194,7 +2194,7 @@
             "$ref": "#/components/responses/method_not_allowed"
           },
           "409": {
-            "description": "`instance_mismatch` 指定された起動と一致しません。条件を外したり ID を差し替えたりして自動再送しないでください。",
+            "description": "`instance_mismatch` 指定された起動 ID と一致しません。条件を外したり起動 ID を差し替えたりして自動再送しないでください。",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -2204,10 +2204,10 @@
                   "instance_mismatch": {
                     "value": {
                       "code": "instance_mismatch",
-                      "detail": "指定された起動と一致しません。条件を外したり ID を差し替えたりして自動再送しないでください。",
+                      "detail": "指定された起動 ID と一致しません。条件を外したり起動 ID を差し替えたりして自動再送しないでください。",
                       "pointer": "/instance_id",
                       "status": 409,
-                      "title": "IOTA の起動識別子が一致しません",
+                      "title": "IOTA の起動 ID が一致しません",
                       "type": "urn:iota:instance_mismatch"
                     }
                   }
@@ -2225,7 +2225,7 @@
             "$ref": "#/components/responses/internal"
           },
           "503": {
-            "description": "`shutting_down` サーバーは終了処理中です。\n\n`device_error` 機器の状態と診断ログを確認してください。",
+            "description": "`shutting_down` サーバーの終了処理を開始したため、要求を受け付けられません。\n\n`device_error` 機器の状態と診断ログを確認してください。",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -2244,7 +2244,7 @@
                   "shutting_down": {
                     "value": {
                       "code": "shutting_down",
-                      "detail": "サーバーは終了処理中です。",
+                      "detail": "サーバーの終了処理を開始したため、要求を受け付けられません。",
                       "status": 503,
                       "title": "サーバーは終了処理中です",
                       "type": "urn:iota:shutting_down"
@@ -2272,8 +2272,8 @@
         "tags": [
           "server"
         ],
-        "summary": "全機器と設定上限を確認する",
-        "description": "`instance_id` が変わったら、以前の予約 ID・接続世代・形式情報を破棄する。各機器の状態は個別に取得するため、並行操作で途中から変わり得る。\n\n`limits` で自動解除を含む命令数、予約枠、完了履歴、待機時間の上限を確認する。`mcp` の撮影寸法と `limits.max_captures` は MCP 用。記録障害は `recording_errors` に入る。",
+        "summary": "全系統の状態と設定上限を取得する",
+        "description": "`instance_id` が前回から変わっていた場合、以前の要求 ID・接続世代・形式情報を破棄する。各系統の状態は個別に取得するため、並行操作があると 1 回の応答内でも取得時点がわずかにずれる場合がある。\n\n`limits` には自動解除を含む命令数・予約枠・完了履歴・待機時間の上限が入る。`mcp` の撮影寸法と `limits.max_captures` は MCP 専用。ログ保存の障害は `recording_errors` に記録される。",
         "operationId": "status",
         "requestBody": {
           "content": {
@@ -2288,7 +2288,7 @@
         },
         "responses": {
           "200": {
-            "description": "全機器と設定上限を確認する。",
+            "description": "サーバー全体の状態と設定上限。",
             "content": {
               "application/json": {
                 "schema": {
@@ -2377,7 +2377,7 @@
           "video"
         ],
         "summary": "映像の取得を開始する",
-        "description": "list の device で指定する。接続中の切り替えには先に disconnect を呼ぶ。異常終了後の接続は明示的にやり直す。",
+        "description": "`/video/list` で得た `device` を指定して取得を開始する。すでに接続済みの場合は先に `/video/disconnect` を呼ぶ。異常終了後は明示的に再接続する。",
         "operationId": "video_connect",
         "requestBody": {
           "content": {
@@ -2398,7 +2398,7 @@
         },
         "responses": {
           "200": {
-            "description": "映像の取得を開始する。",
+            "description": "接続後の映像機器の状態。",
             "content": {
               "application/json": {
                 "schema": {
@@ -2508,7 +2508,7 @@
             "$ref": "#/components/responses/internal"
           },
           "503": {
-            "description": "`shutting_down` サーバーは終了処理中です。\n\n`device_error` 機器の状態と診断ログを確認してください。",
+            "description": "`shutting_down` サーバーの終了処理を開始したため、要求を受け付けられません。\n\n`device_error` 機器の状態と診断ログを確認してください。",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -2527,7 +2527,7 @@
                   "shutting_down": {
                     "value": {
                       "code": "shutting_down",
-                      "detail": "サーバーは終了処理中です。",
+                      "detail": "サーバーの終了処理を開始したため、要求を受け付けられません。",
                       "status": 503,
                       "title": "サーバーは終了処理中です",
                       "type": "urn:iota:shutting_down"
@@ -2556,7 +2556,7 @@
           "video"
         ],
         "summary": "映像の取得と配信を停止する",
-        "description": "指定系統のストリームを終了する。同じ Ponkan の別系統が取得中なら機器の接続を維持する。\n成功時は対象世代の切断結果を返す。解放待ちで取得側が失敗を報告した場合は device_error、期限を超えた場合は release_timeout。最新の接続状態は status で確認する。",
+        "description": "映像の取得と連続配信を終了する。同じ Ponkan で音声側が取得中であれば機器の接続を維持する。\n成功時は切断処理を行った世代の未接続状態を返すため、並行して再接続された可能性がある場合は `/video/status` で最新状態を確認する。解放待ちで取得側が失敗した場合は `device_error`、待機期限を超えた場合は `release_timeout` を返す。",
         "operationId": "video_disconnect",
         "requestBody": {
           "content": {
@@ -2571,7 +2571,7 @@
         },
         "responses": {
           "200": {
-            "description": "映像の取得と配信を停止する。",
+            "description": "切断後の映像機器の状態。",
             "content": {
               "application/json": {
                 "schema": {
@@ -2609,7 +2609,7 @@
             "$ref": "#/components/responses/internal"
           },
           "503": {
-            "description": "`shutting_down` サーバーは終了処理中です。\n\n`release_timeout` 機器の解放待ちが上限に達しました。\n\n`device_error` 機器の状態と診断ログを確認してください。",
+            "description": "`shutting_down` サーバーの終了処理を開始したため、要求を受け付けられません。\n\n`release_timeout` 機器解放の待機時間が上限を超えました。\n\n`device_error` 機器の状態と診断ログを確認してください。",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -2628,7 +2628,7 @@
                   "release_timeout": {
                     "value": {
                       "code": "release_timeout",
-                      "detail": "機器の解放待ちが上限に達しました。",
+                      "detail": "機器解放の待機時間が上限を超えました。",
                       "status": 503,
                       "title": "機器解放の待機時間を超えました",
                       "type": "urn:iota:release_timeout"
@@ -2637,7 +2637,7 @@
                   "shutting_down": {
                     "value": {
                       "code": "shutting_down",
-                      "detail": "サーバーは終了処理中です。",
+                      "detail": "サーバーの終了処理を開始したため、要求を受け付けられません。",
                       "status": 503,
                       "title": "サーバーは終了処理中です",
                       "type": "urn:iota:shutting_down"
@@ -2666,7 +2666,7 @@
           "video"
         ],
         "summary": "映像の形式と接続世代を取得する",
-        "description": "配信開始前に形式を確認し、generation の値を video/stream のクエリーに渡す。",
+        "description": "連続配信を開始する前に形式を確認し、`generation` の値を `/video/stream` のクエリに渡す。",
         "operationId": "video_format",
         "requestBody": {
           "content": {
@@ -2681,7 +2681,7 @@
         },
         "responses": {
           "200": {
-            "description": "映像の形式と接続世代を取得する。",
+            "description": "現在の映像形式と接続世代。",
             "content": {
               "application/json": {
                 "schema": {
@@ -2762,7 +2762,7 @@
           "video"
         ],
         "summary": "映像の取得元を列挙する",
-        "description": "機器名と接続用の device を返す。warnings があれば候補が一部欠けている場合がある。",
+        "description": "表示名 `name` と接続用識別子 `device` の一覧を返す。`warnings` が空でない場合は、一部の取得方式で列挙に失敗し候補が欠けている可能性がある。",
         "operationId": "video_list",
         "requestBody": {
           "content": {
@@ -2777,7 +2777,7 @@
         },
         "responses": {
           "200": {
-            "description": "映像の取得元を列挙する。",
+            "description": "検出した映像の取得元一覧と列挙時の警告。",
             "content": {
               "application/json": {
                 "schema": {
@@ -2818,7 +2818,7 @@
             "$ref": "#/components/responses/internal"
           },
           "503": {
-            "description": "`shutting_down` サーバーは終了処理中です。\n\n`enumeration_timeout` 機器の列挙待ちが上限に達しました。\n\n`device_error` 機器の状態と診断ログを確認してください。",
+            "description": "`shutting_down` サーバーの終了処理を開始したため、要求を受け付けられません。\n\n`enumeration_timeout` 機器列挙の待機時間が上限を超えました。\n\n`device_error` 機器の状態と診断ログを確認してください。",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -2837,7 +2837,7 @@
                   "enumeration_timeout": {
                     "value": {
                       "code": "enumeration_timeout",
-                      "detail": "機器の列挙待ちが上限に達しました。",
+                      "detail": "機器列挙の待機時間が上限を超えました。",
                       "status": 503,
                       "title": "機器列挙の待機時間を超えました",
                       "type": "urn:iota:enumeration_timeout"
@@ -2846,7 +2846,7 @@
                   "shutting_down": {
                     "value": {
                       "code": "shutting_down",
-                      "detail": "サーバーは終了処理中です。",
+                      "detail": "サーバーの終了処理を開始したため、要求を受け付けられません。",
                       "status": 503,
                       "title": "サーバーは終了処理中です",
                       "type": "urn:iota:shutting_down"
@@ -2875,7 +2875,7 @@
           "video"
         ],
         "summary": "最新の静止画を取得する",
-        "description": "`{}` で最新の PNG を取得する。`wait_us` だけを正値にすると要求時刻より後の画像を待つ。`after_us` を指定すると、その値を厳密に超える取得時刻の画像を待つ。この場合の待機時間は省略時 `limits.max_wait_us`。いずれも `wait_us: 0` なら即時判定する。\n\n入力後の例では `sent_us` の最後の値を `after_us` に渡す。PC 側の送信開始より後に取得した画像でも、ゲームへの反映は保証されない。待機切れなら入力を再送せず、観測をやり直す。\n\n指定寸法内に縦横比を保って縮小する。`raw` は行末の余白がない BGR24。実寸・取得時刻・接続世代は応答の `X-Iota-*` ヘッダーで確認する。",
+        "description": "`{}` を送ると最新の静止画を PNG で返す。`after_us` を省略して `wait_us` に 1 以上を指定すると、要求時刻より後に取得した画像を待つ。`after_us` を指定すると、取得時刻がその値を厳密に超える画像を待つ。このとき `wait_us` を省略すると上限 `limits.max_wait_us` まで待つ。いずれの場合も `wait_us: 0` は待たずに即時判定する。\n\n入力後の例では `sent_us` の最後の値を `after_us` に渡している。PC 側の送信開始より後に取得した画像でも、ゲーム画面への反映は保証されない。待機時間内に取得できなくても入力は再送せず、観測だけをやり直す。\n\n指定した最大寸法内に収まるよう縦横比を保って縮小し、拡大は行わない。`raw` は行末余白のない BGR24 を返す。実際の寸法・取得時刻・接続世代は応答の `X-Iota-*` ヘッダーで確認する。",
         "operationId": "video_observe",
         "requestBody": {
           "content": {
@@ -2908,7 +2908,7 @@
         },
         "responses": {
           "200": {
-            "description": "最新の静止画を取得する。",
+            "description": "最新の静止画データ（PNG または BGR24）。",
             "headers": {
               "X-Iota-At-Us": {
                 "$ref": "#/components/headers/At-Us"
@@ -2946,7 +2946,7 @@
             "$ref": "#/components/responses/method_not_allowed"
           },
           "409": {
-            "description": "`disconnected` 機器が未接続、または処理中に切断されました。\n\n`no_frame` 接続後まだ画像が届いていません。\n\n`frame_not_ready` 指定時刻より後の画像を待機時間内に取得できませんでした。",
+            "description": "`disconnected` 機器が未接続、または処理中に切断されました。\n\n`no_frame` 接続後、まだ画像が届いていません。\n\n`frame_not_ready` 指定時刻より後の画像を待機時間内に取得できませんでした。",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -2974,7 +2974,7 @@
                   "no_frame": {
                     "value": {
                       "code": "no_frame",
-                      "detail": "接続後まだ画像が届いていません。",
+                      "detail": "接続後、まだ画像が届いていません。",
                       "status": 409,
                       "title": "画像がまだ届いていません",
                       "type": "urn:iota:no_frame"
@@ -3015,7 +3015,7 @@
           "video"
         ],
         "summary": "映像の接続状態を確認する",
-        "description": "status で接続中・利用可能・解放中・異常・未接続を区別する。取得停止中は format が null になり、異常の詳細は error に残る。",
+        "description": "`status` で `connecting`（接続処理中）・`connected`（接続済み）・`releasing`（解放中）・`failed`（異常）・`disconnected`（未接続）を区別する。取得停止中は `format` が `null` になり、異常の詳細は `error` に残る。",
         "operationId": "video_status",
         "requestBody": {
           "content": {
@@ -3030,7 +3030,7 @@
         },
         "responses": {
           "200": {
-            "description": "映像の接続状態を確認する。",
+            "description": "現在の映像機器の状態。",
             "content": {
               "application/json": {
                 "schema": {
@@ -3095,13 +3095,13 @@
           "video"
         ],
         "summary": "映像の連続配信を受け取る",
-        "description": "左上から行順に BGR24 を送る。1 枚は `width × height × 3` バイト。送信中の画像が完了したら、最新の未送信画像を選ぶ。本文中にヘッダーや時刻は付かない。\n\n本文は逐次読み取り、HTTP チャンクをまたいで組み立てる。配信終了時は末尾の不完全なデータを捨てる。終了時や `409 format_changed` では接続状態を確認し、`/video/format` で形式と世代を再取得する。",
+        "description": "左上から行順に BGR24 を送る。1 フレームは `width × height × 3` バイトで、本文中にヘッダーや時刻は付かない。1 枚分の送信が終わるたびに、その時点で最新の未送信フレームを選んで送る。\n\n本文は一括読み込みせず逐次読み取り、HTTP チャンクをまたいで 1 フレーム単位に組み立てる。配信終了時は末尾の不完全なデータを捨てる。終了時や `409 format_changed` では `/video/status` で接続状態を確認し、`/video/format` で形式と接続世代を再取得する。",
         "operationId": "video_stream",
         "parameters": [
           {
             "name": "generation",
             "in": "query",
-            "description": "format で得た値を URL エンコードして指定する。省略時は接続時点の世代。",
+            "description": "`/video/format` または `/audio/format` で得た接続世代を URL エンコードして指定する。省略時は接続時点の世代を使う。",
             "required": false,
             "schema": {
               "type": "string",
@@ -3111,7 +3111,7 @@
         ],
         "responses": {
           "200": {
-            "description": "連続配信を受け取る。",
+            "description": "生の映像または音声バイト列の連続配信。",
             "headers": {
               "X-Iota-Generation": {
                 "$ref": "#/components/headers/Generation"
@@ -3156,7 +3156,7 @@
                       "code": "format_changed",
                       "detail": "異なる接続世代です。形式を取得し直してください。",
                       "status": 409,
-                      "title": "配信の世代が変わりました",
+                      "title": "接続世代が変わりました",
                       "type": "urn:iota:format_changed"
                     }
                   }
@@ -3187,19 +3187,19 @@
   "tags": [
     {
       "name": "server",
-      "description": "起動状態と QPC 時計"
+      "description": "サーバーの起動状態と QPC 時計"
     },
     {
       "name": "input",
-      "description": "機器の接続と入力予約"
+      "description": "入力機器の接続と操作列の予約"
     },
     {
       "name": "video",
-      "description": "映像機器、静止画と連続配信"
+      "description": "映像の取得元、静止画取得と連続配信"
     },
     {
       "name": "audio",
-      "description": "録音機器と PCM 配信"
+      "description": "音声の取得元と PCM 連続配信"
     }
   ],
   "components": {
@@ -3252,7 +3252,7 @@
             ]
           },
           "error": {
-            "description": "解放中も異常を保持する。failed では原因を確認してから明示的に再接続する。",
+            "description": "直近の異常内容。解放中も保持する。failed の場合は原因を確認してから明示的に再接続する。",
             "type": [
               "string",
               "null"
@@ -3270,7 +3270,7 @@
           },
           "status": {
             "$ref": "#/components/schemas/MediaStatus",
-            "description": "connected のときだけ format がある。connecting と releasing では処理完了を待つ。"
+            "description": "機器の接続状態。connected のときだけ format が入る。connecting と releasing では完了を待つ。"
           }
         },
         "required": [
@@ -3310,12 +3310,12 @@
         "additionalProperties": false,
         "properties": {
           "instance_id": {
-            "description": "status の instance_id と一致する起動でだけ実行する。省略時は照合しない。",
+            "description": "status の instance_id と一致する起動でのみ実行する。省略時は照合しない。",
             "minLength": 1,
             "type": "string"
           },
           "request_id": {
-            "description": "dispatch が返した request_id をそのまま渡す。再起動後は無効。",
+            "description": "dispatch が返した request_id をそのまま渡す。サーバー再起動後は無効になる。",
             "minLength": 1,
             "type": "string"
           }
@@ -3334,7 +3334,7 @@
             "type": "integer"
           },
           "instance_id": {
-            "description": "この操作を受け付けた起動の ID。照会・取消では予約を登録した起動と一致する。",
+            "description": "この操作を受け付けた起動 ID。`/input/poll` と `/input/cancel` では、予約を登録した起動の ID と一致する。",
             "minLength": 1,
             "type": "string"
           }
@@ -3387,9 +3387,11 @@
         "properties": {
           "clock": {
             "const": "QPC",
+            "description": "時計の種類。Windows では常に QPC。",
             "type": "string"
           },
           "now_us": {
+            "description": "この PC の単調増加時計（QPC）の現在値（マイクロ秒）。",
             "format": "int64",
             "maximum": 9223372036854775807,
             "minimum": 0,
@@ -3422,7 +3424,7 @@
         "additionalProperties": false,
         "properties": {
           "device": {
-            "description": "list の device をそのまま指定する。",
+            "description": "機器一覧の取得結果に含まれる device 識別子をそのまま指定する。",
             "minLength": 1,
             "type": "string"
           }
@@ -3441,7 +3443,7 @@
             "type": "array"
           },
           "warnings": {
-            "description": "取得元の一部を列挙できなかった場合の診断。空配列なら警告なし。",
+            "description": "一部の取得方式で列挙に失敗した場合の警告一覧。空配列なら警告なし。",
             "items": {
               "type": "string"
             },
@@ -3462,6 +3464,7 @@
         "additionalProperties": false,
         "properties": {
           "buttons": {
+            "description": "押下状態にするボタン名の配列。省略時は全ボタン解除。",
             "items": {
               "$ref": "#/components/schemas/Button"
             },
@@ -3469,6 +3472,7 @@
             "uniqueItems": true
           },
           "dpad": {
+            "description": "方向キーの状態。省略時は CENTER。",
             "enum": [
               "UP",
               "UP_RIGHT",
@@ -3483,6 +3487,7 @@
             "type": "string"
           },
           "left": {
+            "description": "左スティック座標 [x, y]。各軸 -100～100 で、右と下が正。省略時は [0, 0]。",
             "items": {
               "format": "int8",
               "maximum": 100,
@@ -3494,6 +3499,7 @@
             "type": "array"
           },
           "right": {
+            "description": "右スティック座標 [x, y]。各軸 -100～100 で、右と下が正。省略時は [0, 0]。",
             "items": {
               "format": "int8",
               "maximum": 100,
@@ -3538,7 +3544,8 @@
                 ],
                 "type": "array"
               }
-            ]
+            ],
+            "description": "タッチ座標 [x, y]。下画面左上を原点とし X は 0～319、Y は 0～239。[] で離す。省略時は非接触。"
           }
         },
         "type": "object"
@@ -3565,7 +3572,7 @@
                 "type": "integer"
               },
               "port": {
-                "description": "COM1～COM65535。先頭ゼロなし。",
+                "description": "COM1～COM65535 のポート名。先頭ゼロは不可。",
                 "not": {
                   "pattern": "[^A-Z0-9]"
                 },
@@ -3601,7 +3608,7 @@
                 "type": "integer"
               },
               "port": {
-                "description": "COM1～COM65535。先頭ゼロなし。",
+                "description": "COM1～COM65535 のポート名。先頭ゼロは不可。",
                 "not": {
                   "pattern": "[^A-Z0-9]"
                 },
@@ -3636,7 +3643,7 @@
                 "type": "integer"
               },
               "port": {
-                "description": "COM1～COM65535。先頭ゼロなし。",
+                "description": "COM1～COM65535 のポート名。先頭ゼロは不可。",
                 "not": {
                   "pattern": "[^A-Z0-9]"
                 },
@@ -3683,7 +3690,7 @@
         "additionalProperties": false,
         "properties": {
           "instance_id": {
-            "description": "status の instance_id と一致する起動でだけ実行する。省略時は照合しない。",
+            "description": "status の instance_id と一致する起動でのみ実行する。省略時は照合しない。",
             "minLength": 1,
             "type": "string"
           }
@@ -3719,7 +3726,7 @@
             ]
           },
           "pending_commands": {
-            "description": "全要求の未送信基本命令数。",
+            "description": "全要求の未送信の基本命令数。",
             "format": "uint",
             "minimum": 0,
             "type": "integer"
@@ -3746,7 +3753,7 @@
                 "type": "null"
               }
             ],
-            "description": "接続中の実効設定。切断後の input/connect に再利用できる。"
+            "description": "現在適用されている接続設定。同じ接続先へ再接続するときの引数として再利用できる。"
           }
         },
         "required": [
@@ -3773,7 +3780,7 @@
                 "type": "integer"
               },
               "port": {
-                "description": "COM1～COM65535。先頭ゼロなし。",
+                "description": "COM1～COM65535 のポート名。先頭ゼロは不可。",
                 "not": {
                   "pattern": "[^A-Z0-9]"
                 },
@@ -3809,7 +3816,7 @@
                 "type": "integer"
               },
               "port": {
-                "description": "COM1～COM65535。先頭ゼロなし。",
+                "description": "COM1～COM65535 のポート名。先頭ゼロは不可。",
                 "not": {
                   "pattern": "[^A-Z0-9]"
                 },
@@ -3844,7 +3851,7 @@
                 "type": "integer"
               },
               "port": {
-                "description": "COM1～COM65535。先頭ゼロなし。",
+                "description": "COM1～COM65535 のポート名。先頭ゼロは不可。",
                 "not": {
                   "pattern": "[^A-Z0-9]"
                 },
@@ -3883,26 +3890,31 @@
       "Limits": {
         "properties": {
           "history": {
+            "description": "完了した非同期要求の結果を保持する件数。",
             "format": "uint",
             "minimum": 1,
             "type": "integer"
           },
           "max_captures": {
+            "description": "MCP 同期操作での最終画像を含む撮影枠数の上限。",
             "format": "uint",
             "minimum": 1,
             "type": "integer"
           },
           "max_commands": {
+            "description": "1 回の要求で指定できる展開後の基本命令数の上限。",
             "format": "uint",
             "minimum": 1,
             "type": "integer"
           },
           "max_pending_commands": {
+            "description": "サーバー全体で保持できる未送信の基本命令数の上限。",
             "format": "uint",
             "minimum": 1,
             "type": "integer"
           },
           "max_wait_us": {
+            "description": "静止画観測および非同期結果照会の待機上限（マイクロ秒）。",
             "format": "int64",
             "maximum": 9223372036854775807,
             "minimum": 0,
@@ -3921,12 +3933,14 @@
       "McpDefaults": {
         "properties": {
           "default_max_height": {
+            "description": "MCP 画像取得で max_height を省略したときに適用する上限高さ（ピクセル）。",
             "format": "uint32",
             "maximum": 4294967295,
             "minimum": 1,
             "type": "integer"
           },
           "default_max_width": {
+            "description": "MCP 画像取得で max_width を省略したときに適用する上限幅（ピクセル）。",
             "format": "uint32",
             "maximum": 4294967295,
             "minimum": 1,
@@ -3953,7 +3967,7 @@
         "additionalProperties": false,
         "properties": {
           "after_us": {
-            "description": "この QPC 時刻（µs）を厳密に超えた画像を待つ。",
+            "description": "取得時刻がこの QPC 時刻（マイクロ秒）を厳密に超える画像を待つ。",
             "format": "int64",
             "maximum": 9223372036854775807,
             "minimum": 0,
@@ -3964,21 +3978,21 @@
             "default": "png"
           },
           "max_height": {
-            "description": "この観測だけの上限ピクセル数。縦横比を保ち、拡大しない。",
+            "description": "この観測の上限高さ（ピクセル）。省略した場合は元画像の高さを上限とする。指定された幅と高さの上限に収まるよう、縦横比を保って縮小し、拡大しない。",
             "format": "uint32",
             "maximum": 4294967295,
             "minimum": 1,
             "type": "integer"
           },
           "max_width": {
-            "description": "この観測だけの上限ピクセル数。縦横比を保ち、拡大しない。",
+            "description": "この観測の上限幅（ピクセル）。省略した場合は元画像の幅を上限とする。指定された幅と高さの上限に収まるよう、縦横比を保って縮小し、拡大しない。",
             "format": "uint32",
             "maximum": 4294967295,
             "minimum": 1,
             "type": "integer"
           },
           "wait_us": {
-            "description": "最大待機時間（µs）。status の limits.max_wait_us 以下。0 は即時判定。単独の正値では要求時刻より後の画像を待つ。",
+            "description": "最大待機時間（マイクロ秒）。上限は limits.max_wait_us。0 は待たずに判定する。after_us を省略して 1 以上を指定すると要求時刻より後の画像を待つ。after_us 指定時に省略すると limits.max_wait_us を使う。",
             "format": "int64",
             "maximum": 9223372036854775807,
             "minimum": 0,
@@ -4037,6 +4051,7 @@
         ],
         "properties": {
           "dpad": {
+            "description": "変更する方向キーの状態。",
             "enum": [
               "UP",
               "UP_RIGHT",
@@ -4051,6 +4066,7 @@
             "type": "string"
           },
           "left": {
+            "description": "変更する左スティック座標 [x, y]。各軸 -100～100 で、右と下が正、[0, 0] が中心。",
             "items": {
               "format": "int8",
               "maximum": 100,
@@ -4062,6 +4078,7 @@
             "type": "array"
           },
           "press": {
+            "description": "新たに押すボタン名の配列。",
             "items": {
               "$ref": "#/components/schemas/Button"
             },
@@ -4069,6 +4086,7 @@
             "uniqueItems": true
           },
           "release": {
+            "description": "離すボタン名の配列。同じ行の press と重複不可。",
             "items": {
               "$ref": "#/components/schemas/Button"
             },
@@ -4076,6 +4094,7 @@
             "uniqueItems": true
           },
           "right": {
+            "description": "変更する右スティック座標 [x, y]。各軸 -100～100 で、右と下が正、[0, 0] が中心。",
             "items": {
               "format": "int8",
               "maximum": 100,
@@ -4120,7 +4139,8 @@
                 ],
                 "type": "array"
               }
-            ]
+            ],
+            "description": "変更するタッチ座標 [x, y]。下画面左上を原点とし X は 0～319、Y は 0～239。[] で離す。"
           }
         },
         "type": "object"
@@ -4135,21 +4155,21 @@
         },
         "properties": {
           "at_us": {
-            "description": "絶対 QPC 時刻（µs）。使う場合は全行に指定し、offset_us は省く。",
+            "description": "絶対時刻（QPC、マイクロ秒）。使う場合は全行に指定し、offset_us は省く。",
             "format": "int64",
             "maximum": 9223372036854775807,
             "minimum": 0,
             "type": "integer"
           },
           "hold_us": {
-            "description": "予定時刻からの保持時間。非中立の指定だけを解除する。",
+            "description": "予定時刻からの保持時間（マイクロ秒）。押下するボタン、中心以外の方向キー・スティック、接触中のタッチ（[0, 0] を含む）をまとめて解除する。解除だけの行には指定できない。",
             "format": "int64",
             "maximum": 9223372036854775807,
             "minimum": 1,
             "type": "integer"
           },
           "offset_us": {
-            "description": "開始予定からの経過時間（µs）。相対列で省略すると 0。",
+            "description": "開始予定時刻からの経過時間（マイクロ秒）。相対時刻指定で省略すると 0。",
             "format": "int64",
             "maximum": 9223372036854775807,
             "minimum": 0,
@@ -4157,7 +4177,7 @@
           },
           "patch": {
             "$ref": "#/components/schemas/Patch",
-            "description": "指定した要素だけを変更する。"
+            "description": "指定した要素だけを変更する差分指定。"
           }
         },
         "required": [
@@ -4169,18 +4189,18 @@
         "additionalProperties": false,
         "properties": {
           "instance_id": {
-            "description": "status の instance_id と一致する起動でだけ実行する。省略時は照合しない。",
+            "description": "status の instance_id と一致する起動でのみ実行する。省略時は照合しない。",
             "minLength": 1,
             "type": "string"
           },
           "request_id": {
-            "description": "dispatch が返した request_id をそのまま渡す。再起動後は無効。",
+            "description": "dispatch が返した request_id をそのまま渡す。サーバー再起動後は無効になる。",
             "minLength": 1,
             "type": "string"
           },
           "wait_us": {
             "default": 0,
-            "description": "最大待機時間（µs）。status の limits.max_wait_us 以下。0 は即時判定。",
+            "description": "最大待機時間（マイクロ秒）。上限は status の limits.max_wait_us。省略時または 0 は待たずに現在の状態を返す。",
             "format": "int64",
             "maximum": 9223372036854775807,
             "minimum": 0,
@@ -4208,7 +4228,7 @@
             ]
           },
           "port": {
-            "description": "COM1～COM65535。先頭ゼロなし。",
+            "description": "COM1～COM65535 のポート名。先頭ゼロは不可。",
             "not": {
               "pattern": "[^A-Z0-9]"
             },
@@ -4292,7 +4312,7 @@
       "Reason": {
         "properties": {
           "code": {
-            "description": "終了理由。未知の値でも status と sent から実行結果を判断する。",
+            "description": "終了理由コード。未知の値でも status と sent から実行結果を判断する。",
             "minLength": 1,
             "type": "string"
           },
@@ -4309,17 +4329,17 @@
       "Receipt": {
         "properties": {
           "instance_id": {
-            "description": "この操作を受け付けた起動の ID。照会・取消では予約を登録した起動と一致する。",
+            "description": "この操作を受け付けた起動 ID。`/input/poll` と `/input/cancel` では、予約を登録した起動の ID と一致する。",
             "minLength": 1,
             "type": "string"
           },
           "request_id": {
-            "description": "操作ごとに発行される不透明な文字列。照会と個別取消に使えるのは dispatch の要求だけ。",
+            "description": "操作ごとに発行される不透明な文字列。照会と個別取消に使えるのは dispatch で受け付けた要求だけ。",
             "minLength": 1,
             "type": "string"
           },
           "start_us": {
-            "description": "操作列の開始予定 QPC 時刻（µs）。",
+            "description": "操作列の開始予定時刻（QPC、マイクロ秒）。",
             "format": "int64",
             "maximum": 9223372036854775807,
             "minimum": 0,
@@ -4343,21 +4363,21 @@
         },
         "properties": {
           "at_us": {
-            "description": "絶対 QPC 時刻（µs）。使う場合は全行に指定し、offset_us は省く。",
+            "description": "絶対時刻（QPC、マイクロ秒）。使う場合は全行に指定し、offset_us は省く。",
             "format": "int64",
             "maximum": 9223372036854775807,
             "minimum": 0,
             "type": "integer"
           },
           "hold_us": {
-            "description": "予定時刻からの保持時間。非中立の指定だけを解除する。",
+            "description": "予定時刻からの保持時間（マイクロ秒）。押下するボタン、中心以外の方向キー・スティック、接触中のタッチ（[0, 0] を含む）をまとめて解除する。解除だけの行には指定できない。",
             "format": "int64",
             "maximum": 9223372036854775807,
             "minimum": 1,
             "type": "integer"
           },
           "offset_us": {
-            "description": "開始予定からの経過時間（µs）。相対列で省略すると 0。",
+            "description": "開始予定時刻からの経過時間（マイクロ秒）。相対時刻指定で省略すると 0。",
             "format": "int64",
             "maximum": 9223372036854775807,
             "minimum": 0,
@@ -4365,7 +4385,7 @@
           },
           "replace": {
             "$ref": "#/components/schemas/Full",
-            "description": "省略した要素は中立に戻す。空オブジェクトで全解除。未実行の予約は残る。"
+            "description": "全要素を置き換える指定。省略した要素は中立に戻り、空オブジェクト {} で全解除になる。未実行の予約は残る。"
           }
         },
         "required": [
@@ -4376,7 +4396,7 @@
       "Result": {
         "properties": {
           "instance_id": {
-            "description": "この操作を受け付けた起動の ID。照会・取消では予約を登録した起動と一致する。",
+            "description": "この操作を受け付けた起動 ID。`/input/poll` と `/input/cancel` では、予約を登録した起動の ID と一致する。",
             "minLength": 1,
             "type": "string"
           },
@@ -4391,18 +4411,18 @@
             ]
           },
           "request_id": {
-            "description": "操作ごとに発行される不透明な文字列。照会と個別取消に使えるのは dispatch の要求だけ。",
+            "description": "操作ごとに発行される不透明な文字列。照会と個別取消に使えるのは dispatch で受け付けた要求だけ。",
             "minLength": 1,
             "type": "string"
           },
           "sent": {
-            "description": "送信が成功した命令数。",
+            "description": "送信に成功した基本命令数。",
             "format": "uint",
             "minimum": 0,
             "type": "integer"
           },
           "sent_us": {
-            "description": "送信成功分の PC 側送信開始時刻を送信順に並べた配列。ゲーム機側の反映時刻は含まない。",
+            "description": "送信に成功した各命令の PC 側送信開始時刻（QPC、マイクロ秒）を送信順に並べた配列。ゲーム機側の反映時刻は含まない。",
             "items": {
               "format": "int64",
               "maximum": 9223372036854775807,
@@ -4412,7 +4432,7 @@
             "type": "array"
           },
           "start_us": {
-            "description": "受付時に確定した操作列の開始予定時刻。最初の実送信時刻とは区別する。",
+            "description": "受付時に確定した操作列の開始予定時刻（QPC、マイクロ秒）。最初の実送信時刻とは区別する。",
             "format": "int64",
             "maximum": 9223372036854775807,
             "minimum": 0,
@@ -4422,7 +4442,7 @@
             "$ref": "#/components/schemas/InputProgress"
           },
           "total": {
-            "description": "展開後の基本命令数。",
+            "description": "自動解除を含めた展開後の基本命令数。",
             "format": "uint",
             "minimum": 1,
             "type": "integer"
@@ -4454,7 +4474,7 @@
         "additionalProperties": false,
         "properties": {
           "commands": {
-            "description": "全行で at_us を指定するか全行で省略する。時刻が同じなら配列順。各行は patch か replace の一方だけ。",
+            "description": "操作命令の配列。全行で at_us を指定するか、全行で省略する。同時刻は配列順に実行する。各行は patch か replace のどちらか一方だけを指定する。",
             "items": {
               "$ref": "#/components/schemas/Row"
             },
@@ -4462,12 +4482,12 @@
             "type": "array"
           },
           "instance_id": {
-            "description": "status の instance_id と一致する起動でだけ実行する。省略時は照合しない。",
+            "description": "status の instance_id と一致する起動でのみ実行する。省略時は照合しない。",
             "minLength": 1,
             "type": "string"
           },
           "start_us": {
-            "description": "開始予定の QPC 時刻（µs）。省略時は相対列なら受付時刻、絶対列なら最小の at_us。絶対列ではその最小値以前に限る。",
+            "description": "操作列の開始予定時刻（QPC、マイクロ秒）。省略時は相対時刻指定なら受付時刻、絶対時刻指定なら最小の at_us を使う。絶対時刻指定で明示する場合は最小の at_us 以前に限る。",
             "format": "int64",
             "maximum": 9223372036854775807,
             "minimum": 0,
@@ -4483,6 +4503,7 @@
         "additionalProperties": false,
         "properties": {
           "buttons": {
+            "description": "現在押下中のボタン名一覧。",
             "items": {
               "$ref": "#/components/schemas/Button"
             },
@@ -4490,6 +4511,7 @@
             "uniqueItems": true
           },
           "dpad": {
+            "description": "現在の方向キー状態。",
             "enum": [
               "UP",
               "UP_RIGHT",
@@ -4504,6 +4526,7 @@
             "type": "string"
           },
           "left": {
+            "description": "左スティック座標 [x, y]。各軸 -100～100 で、右と下が正、[0, 0] が中心。",
             "items": {
               "format": "int8",
               "maximum": 100,
@@ -4515,6 +4538,7 @@
             "type": "array"
           },
           "right": {
+            "description": "右スティック座標 [x, y]。各軸 -100～100 で、右と下が正、[0, 0] が中心。",
             "items": {
               "format": "int8",
               "maximum": 100,
@@ -4559,7 +4583,8 @@
                 ],
                 "type": "array"
               }
-            ]
+            ],
+            "description": "タッチ座標 [x, y]。下画面左上を原点とし X は 0～319、Y は 0～239。[] は非接触。タッチ対応機器のみ出力。"
           }
         },
         "required": [
@@ -4579,7 +4604,7 @@
             "$ref": "#/components/schemas/InputStatus"
           },
           "instance_id": {
-            "description": "起動ごとに変わるサーバー識別子。",
+            "description": "サーバー起動ごとに変わる起動 ID。",
             "minLength": 1,
             "type": "string"
           },
@@ -4588,13 +4613,13 @@
           },
           "mcp": {
             "$ref": "#/components/schemas/McpDefaults",
-            "description": "MCP で寸法を省略した辺にだけ適用する既定値。個別の要求で上書き可能。"
+            "description": "MCP 画像取得で寸法を省略した辺に適用する既定上限。個別の要求で上書きできる。"
           },
           "recording_errors": {
             "additionalProperties": {
               "type": "string"
             },
-            "description": "記録を停止した出力先ごとのエラー。復旧には再起動が必要。",
+            "description": "保存を停止したログ出力先ごとの原因。復旧にはサーバーの再起動が必要。",
             "type": "object"
           },
           "version": {
@@ -4641,7 +4666,7 @@
       "Video": {
         "properties": {
           "fps": {
-            "description": "公称 FPS。一定周期の送信は保証しない。",
+            "description": "公称フレームレート（FPS）。一定周期での送信は保証しない。",
             "exclusiveMinimum": 0,
             "format": "double",
             "type": "number"
@@ -4688,7 +4713,7 @@
             ]
           },
           "error": {
-            "description": "解放中も異常を保持する。failed では原因を確認してから明示的に再接続する。",
+            "description": "直近の異常内容。解放中も保持する。failed の場合は原因を確認してから明示的に再接続する。",
             "type": [
               "string",
               "null"
@@ -4706,7 +4731,7 @@
           },
           "status": {
             "$ref": "#/components/schemas/MediaStatus",
-            "description": "connected のときだけ format がある。connecting と releasing では処理完了を待つ。"
+            "description": "機器の接続状態。connected のときだけ format が入る。connecting と releasing では完了を待つ。"
           }
         },
         "required": [
@@ -4825,7 +4850,7 @@
         }
       },
       "shutting_down": {
-        "description": "`shutting_down` サーバーは終了処理中です。",
+        "description": "`shutting_down` サーバーの終了処理を開始したため、要求を受け付けられません。",
         "content": {
           "application/problem+json": {
             "schema": {
@@ -4835,7 +4860,7 @@
               "shutting_down": {
                 "value": {
                   "code": "shutting_down",
-                  "detail": "サーバーは終了処理中です。",
+                  "detail": "サーバーの終了処理を開始したため、要求を受け付けられません。",
                   "status": 503,
                   "title": "サーバーは終了処理中です",
                   "type": "urn:iota:shutting_down"
@@ -4869,24 +4894,28 @@
     },
     "headers": {
       "At-Us": {
+        "description": "画像の取得時刻（QPC、マイクロ秒）。",
         "required": true,
         "schema": {
           "$ref": "#/components/schemas/Clock/properties/now_us"
         }
       },
       "Generation": {
+        "description": "取得元の接続世代。",
         "required": true,
         "schema": {
           "$ref": "#/components/schemas/Video/properties/generation"
         }
       },
       "Height": {
+        "description": "返却する画像の高さ（ピクセル）。",
         "required": true,
         "schema": {
           "$ref": "#/components/schemas/Video/properties/height"
         }
       },
       "Width": {
+        "description": "返却する画像の幅（ピクセル）。",
         "required": true,
         "schema": {
           "$ref": "#/components/schemas/Video/properties/width"
