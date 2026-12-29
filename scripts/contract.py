@@ -15,7 +15,7 @@ from openapi_spec_validator import validate
 from referencing import Registry
 from referencing.jsonschema import DRAFT202012
 
-from client_runtime import launch, now, stop
+from client_runtime import launch, now, post, stop
 
 if not __debug__:
     sys.exit("Run without -O to enable result checks.")
@@ -167,6 +167,21 @@ def check_arguments(catalog):
     # Validate representative values, not schema text or component names.
     tools = {t.name: Draft202012Validator(t.input_schema) for t in catalog}
     paths = spec["paths"]
+    for op, base in [
+        ("act", {"commands": [{"replace": {}}]}),
+        ("dispatch", {"commands": [{"replace": {}}]}),
+        ("poll", {"request_id": "x"}),
+        ("cancel", {"request_id": "x"}),
+        ("stop", {}),
+        ("cancel_all", {}),
+    ]:
+        name = "act_and_observe" if op == "act" else op
+        http = request_schema(paths["/input/" + op]["post"])
+        for validator in (http, tools[name]):
+            validator.validate(base)
+            validator.validate(dict(base, instance_id="boot"))
+            for bad in ["", None, 1, False, {}, []]:
+                assert not validator.is_valid(dict(base, instance_id=bad))
     for op, name, valid, invalid in [
         (
             "video/observe",
@@ -511,6 +526,66 @@ def check_http():
     print(len(seen), "HTTP paths")
 
 
+def check_restart(root, previous):
+    # 同じポートに別プロセスを起動。旧起動の操作が送信・記録・撮影を増やさないことも照合する。
+    proc, _ = launch(
+        exe,
+        root,
+        'input="mock"\nvideo="mock"\nmock_width=32\nmock_height=24\n'
+        '[log]\npath="restart"\nlevel="off"\nrequest=true\nexecution=true\nobservation=true\n',
+        port=port,
+    )
+    try:
+        current = request("status")["instance_id"]
+        assert current != previous
+        stale = {"instance_id": previous}
+        press = {"commands": [{"replace": {"buttons": ["A"]}}]}
+        held = request("input/act", dict(press, instance_id=current))
+        assert held["instance_id"] == current
+        assert request("input/stop", stale, 409)["code"] == "instance_mismatch"
+        job = request("input/dispatch", dict(press, start_us=2**63 - 1))
+        assert job["instance_id"] == current
+        key = {"request_id": job["request_id"]}
+        for op, args in [
+            ("act", {"commands": [{"replace": {}}]}),
+            ("dispatch", dict(press, start_us=2**63 - 1)),
+            ("poll", dict(key, wait_us=30_000_000)),
+            ("cancel", key),
+            ("cancel_all", {}),
+            ("stop", {}),
+        ]:
+            args = args | stale
+            problem = request("input/" + op, args, 409)
+            assert problem["code"] == "instance_mismatch"
+            name = "act_and_observe" if op == "act" else op
+            result = post(
+                port,
+                "mcp",
+                {
+                    "jsonrpc": "2.0",
+                    "id": 1,
+                    "method": "tools/call",
+                    "params": {"name": name, "arguments": args},
+                },
+            )["result"]
+            assert result["isError"]
+            assert json.loads(result["content"][0]["text"]) == problem
+        state = request("input/status")
+        assert state["state"]["buttons"] == ["A"] and state["pending_commands"] == 1
+        assert request("input/poll", key)["status"] == "pending"
+        assert request("input/stop", {"instance_id": current})["cancelled"] == 1
+    finally:
+        stop(proc)
+    (events,) = (root / "restart").glob("*/events.jsonl")
+    with events.open(encoding="utf8") as lines:
+        data = [json.loads(line)["data"] for line in lines]
+    assert not any(e["kind"] == "observation" for e in data)
+    assert sum(e["kind"] == "request" for e in data) == 2
+    reasons = [e["value"].get("reason") for e in data if e["kind"] == "execution"]
+    assert reasons == ["connect", None, "stop", "shutdown"], reasons
+    print("Same-port restart OK")
+
+
 if __name__ == "__main__":
     check_examples()
     with tempfile.TemporaryDirectory(dir="target") as d:
@@ -523,5 +598,7 @@ if __name__ == "__main__":
         try:
             check_http()
             asyncio.run(tools())
+            previous = request("status")["instance_id"]
         finally:
             stop(proc)
+        check_restart(Path(d), previous)

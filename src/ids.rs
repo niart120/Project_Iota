@@ -27,12 +27,29 @@ fn parse(key: &str, kind: &str) -> Option<u64> {
     let n = suffix.parse::<u64>().ok()?;
     (n != 0 && n.to_string() == suffix).then_some(n)
 }
-pub fn request_number(key: &str) -> Result<u64> {
+// 起動 ID はプロセス内で不変。入力スレッドへ渡す前に照合する。
+pub fn check_instance(expected: Option<&str>) -> Result<()> {
+    match expected {
+        None => Ok(()),
+        Some("") => Err(
+            Error::new(Code::InvalidArgument, "instance_id に空文字は使えません")
+                .at("/instance_id"),
+        ),
+        Some(id) if id == instance() => Ok(()),
+        Some(_) => Err(Error::new(
+            Code::InstanceMismatch,
+            "指定された起動とは異なるため、要求を受け付けませんでした。",
+        )
+        .at("/instance_id")),
+    }
+}
+pub fn request_number(key: &str, expected: Option<&str>) -> Result<u64> {
     if key.is_empty() {
         return Err(
             Error::new(Code::InvalidArgument, "request_id に空文字は使えません").at("/request_id"),
         );
     }
+    check_instance(expected)?;
     parse(key, "-r").ok_or_else(|| {
         Error::new(
             Code::RequestNotFound,

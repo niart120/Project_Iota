@@ -41,6 +41,7 @@ def check_unknown_codes():
         assert problem.to_dict() == body
 
     report = {
+        "instance_id": "boot",
         "request_id": "job",
         "start_us": 5,
         "status": "failed",
@@ -120,11 +121,16 @@ def check_python(url):
         input_status,
         input_stop,
     )
-    from iota_client.api.server import clock
+    from iota_client.api.server import clock, status as server_status
     from iota_client.client import Client
 
     # 新版が応答に補足項目を追加した場合も、既存の受付情報を取得できる。
-    extended = {"request_id": "job-1", "start_us": 500, "accepted_us": 400}
+    extended = {
+        "instance_id": "boot",
+        "request_id": "job-1",
+        "start_us": 500,
+        "accepted_us": 400,
+    }
     receipt = m.Receipt.from_dict(extended)
     assert (receipt.request_id, receipt.start_us) == ("job-1", 500)
     assert receipt.to_dict() == extended
@@ -152,8 +158,10 @@ def check_python(url):
                 dict(connection.to_dict(), target=serial)
             )
             assert model.from_dict(simulated.target.to_dict()).to_dict() == serial
+        instance = call(server_status, m.Empty()).instance_id
         start = call(clock, m.Empty()).now_us + 20_000
         relative = m.Sequence(
+            instance_id=instance,
             start_us=start,
             commands=[
                 m.ReplaceRow(replace=m.Full(buttons=[m.Button.X]), hold_us=30_000),
@@ -171,10 +179,17 @@ def check_python(url):
         for body in (relative, absolute):
             assert m.Sequence.from_dict(body.to_dict()) == body
             job = call(input_dispatch, body)
+            assert job.instance_id == instance
             assert job.start_us == start
             result = call(
-                input_poll, m.Poll(request_id=job.request_id, wait_us=2_000_000)
+                input_poll,
+                m.Poll(
+                    instance_id=job.instance_id,
+                    request_id=job.request_id,
+                    wait_us=2_000_000,
+                ),
             )
+            assert result.instance_id == instance
             assert result.start_us == job.start_us
             assert result.status.value == "completed" and result.sent == 3
             assert result.sent_us[2] >= start + 30_000
@@ -185,7 +200,8 @@ def check_python(url):
             assert state.buttons == [m.Button.L]
             replay = m.ReplaceRow(replace=m.Full.from_dict(state.to_dict()))
             assert call(input_act, m.Sequence(commands=[replay])).sent == 1
-            call(input_stop, m.Empty())
+            stopped = call(input_stop, m.InputGuard(instance_id=instance))
+            assert stopped.instance_id == instance
 
         bad = m.Sequence(commands=[m.PatchRow(patch=m.Patch(left=[101, 0]))])
         err = input_act.sync_detailed(client=client, body=bad)

@@ -1,11 +1,13 @@
 //! 掲載例。引数と応答の組み合わせは契約試験で検証する。
 use serde_json::{Value, json};
 
+pub(super) const INSTANCE: &str = "b16b6f51c9c14d45bfc960f463a61cc0";
+
 pub(super) fn status_disconnected() -> Value {
     json!({
         "audio": {"status": "disconnected", "device": null, "error": null, "format": null},
         "input": {"capabilities": null, "status": "disconnected", "target": null, "error": null, "pending_commands": 0, "state": null},
-        "instance_id": "b16b6f51c9c14d45bfc960f463a61cc0",
+        "instance_id": INSTANCE,
         "limits": {"history": 10000, "max_captures": 32, "max_commands": 1024, "max_pending_commands": 16384, "max_wait_us": 30000000},
         "mcp":{"default_max_width":640,"default_max_height":480},
         "recording_errors": {},
@@ -35,6 +37,7 @@ pub(super) fn input_disconnect_released() -> Value {
 }
 pub(super) fn input_cancel_cancelled() -> Value {
     json!({
+        "instance_id": INSTANCE,
         "request_id": "b16b6f51c9c14d45bfc960f463a61cc0-r17",
         "start_us": 5000000,
         "reason": {"code": "cancel", "detail": "この要求の予約を取り消しました"},
@@ -45,10 +48,11 @@ pub(super) fn input_cancel_cancelled() -> Value {
     })
 }
 pub(super) fn input_poll_request_wait() -> Value {
-    json!({"request_id":"b16b6f51c9c14d45bfc960f463a61cc0-r17","wait_us":220000})
+    json!({"instance_id":INSTANCE,"request_id":"b16b6f51c9c14d45bfc960f463a61cc0-r17","wait_us":220000})
 }
 pub(super) fn input_poll_completed() -> Value {
     json!({
+        "instance_id": INSTANCE,
         "request_id": "b16b6f51c9c14d45bfc960f463a61cc0-r17",
         "start_us": 5000000,
         "reason": null,
@@ -60,6 +64,7 @@ pub(super) fn input_poll_completed() -> Value {
 }
 pub(super) fn input_poll_failed() -> Value {
     json!({
+        "instance_id": INSTANCE,
         "request_id": "b16b6f51c9c14d45bfc960f463a61cc0-r17",
         "start_us": 5000000,
         "reason": {"code": "write_failed", "detail": "書き込みに失敗しました"},
@@ -71,6 +76,7 @@ pub(super) fn input_poll_failed() -> Value {
 }
 pub(super) fn input_poll_running() -> Value {
     json!({
+        "instance_id": INSTANCE,
         "request_id": "b16b6f51c9c14d45bfc960f463a61cc0-r17",
         "start_us": 5000000,
         "reason": null,
@@ -81,10 +87,10 @@ pub(super) fn input_poll_running() -> Value {
     })
 }
 pub(super) fn input_dispatch_request_timed_press() -> Value {
-    json!({"commands":[{"patch":{"press":["A"]},"hold_us":80000}]})
+    json!({"instance_id":INSTANCE,"commands":[{"patch":{"press":["A"]},"hold_us":80000}]})
 }
 pub(super) fn input_dispatch_accepted() -> Value {
-    json!({"request_id":"b16b6f51c9c14d45bfc960f463a61cc0-r17","start_us":5000000})
+    json!({"instance_id":INSTANCE,"request_id":"b16b6f51c9c14d45bfc960f463a61cc0-r17","start_us":5000000})
 }
 pub(super) fn video_list_mock() -> Value {
     json!({"devices":[{"device":"mock","name":"mock"}],"warnings":[]})

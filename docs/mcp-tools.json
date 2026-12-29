@@ -366,6 +366,11 @@
           "minItems": 1,
           "type": "array"
         },
+        "instance_id": {
+          "description": "status の instance_id と一致する起動でだけ実行する。省略時は照合しない。",
+          "minLength": 1,
+          "type": "string"
+        },
         "max_height": {
           "description": "この観測だけの上限ピクセル数。省略した辺は status の mcp の既定値を使い、縦横比を保って縮小する。",
           "format": "uint32",
@@ -407,6 +412,11 @@
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
       "properties": {
+        "instance_id": {
+          "description": "status の instance_id と一致する起動でだけ実行する。省略時は照合しない。",
+          "minLength": 1,
+          "type": "string"
+        },
         "request_id": {
           "description": "dispatch が返した request_id をそのまま渡す。再起動後は無効。",
           "minLength": 1,
@@ -500,6 +510,13 @@
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
+      "properties": {
+        "instance_id": {
+          "description": "status の instance_id と一致する起動でだけ実行する。省略時は照合しない。",
+          "minLength": 1,
+          "type": "string"
+        }
+      },
       "type": "object"
     },
     "name": "cancel_all",
@@ -2328,6 +2345,11 @@
           "minItems": 1,
           "type": "array"
         },
+        "instance_id": {
+          "description": "status の instance_id と一致する起動でだけ実行する。省略時は照合しない。",
+          "minLength": 1,
+          "type": "string"
+        },
         "start_us": {
           "description": "開始予定の QPC 時刻（µs）。省略時は相対列なら受付時刻、絶対列なら最小の at_us。絶対列ではその最小値以前に限る。",
           "format": "int64",
@@ -2592,6 +2614,11 @@
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
       "properties": {
+        "instance_id": {
+          "description": "status の instance_id と一致する起動でだけ実行する。省略時は照合しない。",
+          "minLength": 1,
+          "type": "string"
+        },
         "max_height": {
           "description": "この観測だけの上限ピクセル数。省略した辺は status の mcp の既定値を使い、縦横比を保って縮小する。",
           "format": "uint32",
@@ -3457,6 +3484,13 @@
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
+      "properties": {
+        "instance_id": {
+          "description": "status の instance_id と一致する起動でだけ実行する。省略時は照合しない。",
+          "minLength": 1,
+          "type": "string"
+        }
+      },
       "type": "object"
     },
     "name": "stop",

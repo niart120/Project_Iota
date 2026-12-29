@@ -18,6 +18,8 @@ use axum::{
 use extract::Args;
 #[cfg(test)]
 pub(crate) use extract::FrameRequest;
+#[cfg(test)]
+pub(crate) use input::InputResponse;
 
 // utoipa の ref は式を受け取れる。生成名は Schemars の型から取得する。
 pub(crate) fn schema<T: schemars::JsonSchema>() -> String {

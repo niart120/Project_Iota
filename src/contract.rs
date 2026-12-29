@@ -15,7 +15,7 @@ use utoipa::{
 
 #[derive(OpenApi)]
 #[openapi(
-    info(title="IOTA HTTP API",version="1.0.0",description=r#"同じ PC 上の IOTA に接続する。認証や事前セッションは不要。最初に `POST /api/v1/status` に `{}` を送り、接続状態と上限を確認する。
+    info(title="IOTA HTTP API",version="1.1.0",description=r#"同じ PC 上の IOTA に接続する。認証や事前セッションは不要。最初に `POST /api/v1/status` に `{}` を送り、接続状態と上限を確認する。
 
 **接続と共有範囲**
 
@@ -116,14 +116,15 @@ fn schemas() -> BTreeMap<String, Value> {
             g.subschema_for::<operations::Status>();
             g.subschema_for::<operations::Ports>();
             g.subschema_for::<media::Devices>();
-            g.subschema_for::<input::Receipt>();
-            g.subschema_for::<input::Report>();
-            g.subschema_for::<input::Cancelled>();
+            g.subschema_for::<api::InputResponse<input::Receipt>>();
+            g.subschema_for::<api::InputResponse<input::Report>>();
+            g.subschema_for::<api::InputResponse<input::Cancelled>>();
             g.subschema_for::<error::Problem>();
         } else {
             g.subschema_for::<input::Request>();
             g.subschema_for::<operations::InputOptions>();
             g.subschema_for::<operations::Empty>();
+            g.subschema_for::<operations::InputGuard>();
             g.subschema_for::<operations::Connect>();
             g.subschema_for::<operations::Poll>();
             g.subschema_for::<operations::Cancel>();

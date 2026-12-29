@@ -7,6 +7,11 @@ use rmcp::{Json, handler::server::common::schema_for_output, tool, tool_router};
 use serde::Deserialize;
 use tokio_util::sync::CancellationToken;
 
+fn input_reply(value: impl serde::Serialize) -> CallToolResult {
+    CallToolResult::structured(json!(value))
+        .with_meta(Some(rmcp::object!({"instance_id":ids::instance()}).into()))
+}
+
 // 通信が終わったら応答用の待機と撮影だけを破棄する。入力の所有者には通知しない。
 async fn while_connected<T>(
     ct: CancellationToken,
@@ -97,10 +102,11 @@ impl Iota {
     #[tool(
         description = format!("非同期で操作列を予約する。長時間の操作や個別取消が必要な場合に使う。受付時に返る request_id を保存し poll で結果を確認する。通信切断後も続く。個別の取消は cancel、全解除は stop。応答を失った場合は自動再送せず status で押下と予約数を確認する。\n{COMMANDS}"),
         input_schema = schema::input::<input::Request>(),
+        output_schema = schema_for_output::<input::Receipt>(),
         annotations(read_only_hint = false, destructive_hint = true, idempotent_hint = false, open_world_hint = true)
     )]
-    async fn dispatch(&self, Dispatch(sequence): Dispatch) -> Result<Json<input::Receipt>> {
-        Ok(Json(self.app.input.dispatch(sequence).await?))
+    async fn dispatch(&self, Dispatch(sequence): Dispatch) -> Result<CallToolResult> {
+        self.app.input.dispatch(sequence).await.map(input_reply)
     }
 
     #[tool(
@@ -137,12 +143,8 @@ impl Iota {
         annotations(read_only_hint = false, destructive_hint = true, idempotent_hint = false, open_world_hint = true)
     )]
     async fn cancel(&self, Args(a): Args<Cancel>) -> Result<CallToolResult> {
-        let report = self
-            .app
-            .input
-            .cancel(ids::request_number(&a.request_id)?)
-            .await?;
-        let meta = rmcp::object!({"start_us":report.start_us,"sent_us": report.sent_us});
+        let report = self.app.cancel(a).await?;
+        let meta = rmcp::object!({"instance_id":ids::instance(),"start_us":report.start_us,"sent_us": report.sent_us});
         Ok(
             CallToolResult::structured(json!(output::AsyncProgress::from(&report)))
                 .with_meta(Some(meta.into())),
@@ -151,20 +153,22 @@ impl Iota {
 
     /// 全クライアントの全予約を取り消す。cancelled は取り消した要求数。現在の入力状態は維持し、予定されていた解除も消える。押下も解除する場合は stop を使う。
     #[tool(
-        input_schema = schema::input::<Empty>(),
+        input_schema = schema::input::<InputGuard>(),
+        output_schema = schema_for_output::<input::Cancelled>(),
         annotations(read_only_hint = false, destructive_hint = true, idempotent_hint = false, open_world_hint = true)
     )]
-    async fn cancel_all(&self, _: Args<Empty>) -> Result<Json<input::Cancelled>> {
-        Ok(Json(self.app.input.cancel_all().await?))
+    async fn cancel_all(&self, Args(guard): Args<InputGuard>) -> Result<CallToolResult> {
+        self.app.cancel_all(guard).await.map(input_reply)
     }
 
     /// 全クライアントの全予約を取り消し、全入力を同時に解除する。接続は維持し、直後から新しい操作を受け付ける。cancelled は取り消した要求数。0 でも接続中なら全解除を送る。他のクライアントによる直後の入力は防げない。
     #[tool(
-        input_schema = schema::input::<Empty>(),
+        input_schema = schema::input::<InputGuard>(),
+        output_schema = schema_for_output::<input::Cancelled>(),
         annotations(read_only_hint = false, destructive_hint = true, idempotent_hint = false, open_world_hint = true)
     )]
-    async fn stop(&self, _: Args<Empty>) -> Result<Json<input::Cancelled>> {
-        Ok(Json(self.app.input.stop().await?))
+    async fn stop(&self, Args(guard): Args<InputGuard>) -> Result<CallToolResult> {
+        self.app.stop(guard).await.map(input_reply)
     }
 
     /// この PC の単調増加時計 QPC の現在値 now_us を整数マイクロ秒で返す。start_us、at_us や after_us と同じ基準。日時ではない。
@@ -256,6 +260,7 @@ async fn cancelling_observe_or_poll_only_stops_that_waiter() {
         poll_ct.clone(),
         WithImage {
             request: Poll {
+                instance_id: Some(ids::instance().into()),
                 request_id: ids::request(receipt.request_id),
                 wait_us: Some(30_000_000)
             },

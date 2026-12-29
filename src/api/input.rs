@@ -2,7 +2,7 @@ use super::extract::{Args, Sequence};
 use super::{samples, schema, wire};
 use crate::{
     App, Code, Error, Result, ids, input,
-    operations::{Cancel, Empty, InputConnect, Poll, Ports},
+    operations::{Cancel, Empty, InputConnect, InputGuard, Poll, Ports},
 };
 use axum::{Json, extract::State};
 use utoipa_axum::{router::OpenApiRouter, routes};
@@ -82,31 +82,55 @@ async fn disconnect(State(s): State<App>, _: Args<Empty>) -> Result<Json<input::
 async fn status(State(s): State<App>, _: Args<Empty>) -> Result<Json<input::InputStatus>> {
     s.input.status().await.map(Json)
 }
+
+#[derive(serde::Serialize, schemars::JsonSchema)]
+#[schemars(rename = "{T}")]
+pub(crate) struct InputResponse<T> {
+    /// この操作を受け付けた起動の ID。照会・取消では予約を登録した起動と一致する。
+    #[schemars(length(min = 1))]
+    instance_id: &'static str,
+    #[serde(flatten)]
+    result: T,
+}
+
+fn reply<T>(result: T) -> Json<InputResponse<T>> {
+    Json(InputResponse {
+        instance_id: ids::instance(),
+        result,
+    })
+}
+
 /// 全入力を解除して全予約を取り消す
 ///
 /// 全クライアントの予約を取り消し、接続中なら `cancelled` が 0 でも全解除を送信する。取消と全解除の間に他の入力は挟まない。未接続でも成功する。接続は維持し、停止後も新しい要求を受け付ける。
 #[utoipa::path(post, path = "/stop", tag = "input", operation_id = "input_stop",
-    request_body(content = ref(schema::<Empty>()), example = json!({})),
-    responses((status = 200, description = "全入力を解除して全予約を取り消す。", body = ref(schema::<input::Cancelled>()),
+    request_body(content = ref(schema::<InputGuard>()), examples(("guarded" = (value = json!({"instance_id":samples::INSTANCE}))), ("unconditional" = (value = json!({}))))),
+    responses((status = 200, description = "全入力を解除して全予約を取り消す。", body = ref(schema::<InputResponse<input::Cancelled>>()),
         examples(
-            ("released" = (value = json!({"cancelled":1})))
+            ("released" = (value = json!({"instance_id":samples::INSTANCE,"cancelled":1})))
         )), wire::Stop)
 )]
-async fn stop(State(s): State<App>, _: Args<Empty>) -> Result<Json<input::Cancelled>> {
-    s.input.stop().await.map(Json)
+async fn stop(
+    State(s): State<App>,
+    Args(guard): Args<InputGuard>,
+) -> Result<Json<InputResponse<input::Cancelled>>> {
+    s.stop(guard).await.map(reply)
 }
 /// 全要求の未送信命令を取り消す
 ///
 /// 全クライアントの `act` と `dispatch` の未送信命令を取り消す。`cancelled` は取り消した要求数。自動解除も取り消すため現在の押下は残る。押下も解除する場合は `/input/stop` を使う。
 #[utoipa::path(post, path = "/cancel_all", tag = "input", operation_id = "input_cancel_all",
-    request_body(content = ref(schema::<Empty>()), example = json!({})),
-    responses((status = 200, description = "全要求の未送信命令を取り消す。", body = ref(schema::<input::Cancelled>()),
+    request_body(content = ref(schema::<InputGuard>()), examples(("guarded" = (value = json!({"instance_id":samples::INSTANCE}))), ("unconditional" = (value = json!({}))))),
+    responses((status = 200, description = "全要求の未送信命令を取り消す。", body = ref(schema::<InputResponse<input::Cancelled>>()),
         examples(
-            ("cancellation" = (value = json!({"cancelled":1})))
-        )))
+            ("cancellation" = (value = json!({"instance_id":samples::INSTANCE,"cancelled":1})))
+        )), wire::CancelAll)
 )]
-async fn cancel_all(State(s): State<App>, _: Args<Empty>) -> Result<Json<input::Cancelled>> {
-    s.input.cancel_all().await.map(Json)
+async fn cancel_all(
+    State(s): State<App>,
+    Args(guard): Args<InputGuard>,
+) -> Result<Json<InputResponse<input::Cancelled>>> {
+    s.cancel_all(guard).await.map(reply)
 }
 /// 指定した要求の未送信命令を取り消す
 ///
@@ -114,18 +138,18 @@ async fn cancel_all(State(s): State<App>, _: Args<Empty>) -> Result<Json<input::
 #[utoipa::path(post, path = "/cancel", tag = "input", operation_id = "input_cancel",
     request_body(content = ref(schema::<Cancel>()),
         examples(
-            ("cancel" = (value = json!({"request_id":"b16b6f51c9c14d45bfc960f463a61cc0-r17"})))
+            ("cancel" = (value = json!({"instance_id":samples::INSTANCE,"request_id":"b16b6f51c9c14d45bfc960f463a61cc0-r17"})))
         )),
-    responses((status = 200, description = "指定した要求の未送信命令を取り消す。", body = ref(schema::<input::Report>()),
+    responses((status = 200, description = "指定した要求の未送信命令を取り消す。", body = ref(schema::<InputResponse<input::Report>>()),
         examples(
             ("cancelled" = (value = json!(samples::input_cancel_cancelled())))
         )), wire::Lookup)
 )]
-async fn cancel(State(s): State<App>, Args(a): Args<Cancel>) -> Result<Json<input::Report>> {
-    s.input
-        .cancel(ids::request_number(&a.request_id)?)
-        .await
-        .map(Json)
+async fn cancel(
+    State(s): State<App>,
+    Args(a): Args<Cancel>,
+) -> Result<Json<InputResponse<input::Report>>> {
+    s.cancel(a).await.map(reply)
 }
 /// 操作の進捗または完了結果を取得する
 ///
@@ -137,7 +161,7 @@ async fn cancel(State(s): State<App>, Args(a): Args<Cancel>) -> Result<Json<inpu
         examples(
             ("wait" = (value = json!(samples::input_poll_request_wait())))
         )),
-    responses((status = 200, description = "操作の進捗または完了結果を取得する。", body = ref(schema::<input::Report>()),
+    responses((status = 200, description = "操作の進捗または完了結果を取得する。", body = ref(schema::<InputResponse<input::Report>>()),
         examples(
             ("cancelled" = (value = json!(samples::input_cancel_cancelled()))),
             ("completed" = (value = json!(samples::input_poll_completed()))),
@@ -145,8 +169,11 @@ async fn cancel(State(s): State<App>, Args(a): Args<Cancel>) -> Result<Json<inpu
             ("running" = (value = json!(samples::input_poll_running())))
         )), wire::Lookup)
 )]
-async fn poll(State(s): State<App>, Args(a): Args<Poll>) -> Result<Json<input::Report>> {
-    s.poll(a).await.map(Json)
+async fn poll(
+    State(s): State<App>,
+    Args(a): Args<Poll>,
+) -> Result<Json<InputResponse<input::Report>>> {
+    s.poll(a).await.map(reply)
 }
 /// 操作列を予約して ID を受け取る
 ///
@@ -167,13 +194,16 @@ async fn poll(State(s): State<App>, Args(a): Args<Poll>) -> Result<Json<input::R
             ]}))),
             ("timed_press" = (value = json!(samples::input_dispatch_request_timed_press())))
         )),
-    responses((status = 200, description = "操作列を予約して ID を受け取る。", body = ref(schema::<input::Receipt>()),
+    responses((status = 200, description = "操作列を予約して ID を受け取る。", body = ref(schema::<InputResponse<input::Receipt>>()),
         examples(
             ("accepted" = (value = json!(samples::input_dispatch_accepted())))
         )), wire::Submit)
 )]
-async fn dispatch(State(s): State<App>, Sequence(a): Sequence) -> Result<Json<input::Receipt>> {
-    s.input.dispatch(a).await.map(Json)
+async fn dispatch(
+    State(s): State<App>,
+    Sequence(a): Sequence,
+) -> Result<Json<InputResponse<input::Receipt>>> {
+    s.input.dispatch(a).await.map(reply)
 }
 /// 操作列の実行終了まで待つ
 ///
@@ -188,15 +218,18 @@ async fn dispatch(State(s): State<App>, Sequence(a): Sequence) -> Result<Json<in
         examples(
             ("timed_press" = (value = json!(samples::input_dispatch_request_timed_press())))
         )),
-    responses((status = 200, description = "操作列の実行終了まで待つ。", body = ref(schema::<input::Report>()),
+    responses((status = 200, description = "操作列の実行終了まで待つ。", body = ref(schema::<InputResponse<input::Report>>()),
         examples(
             ("write_failed" = (value = json!(samples::input_poll_failed()))),
             ("success" = (value = json!(samples::input_poll_completed())))
         )), wire::Submit)
 )]
-async fn act(State(s): State<App>, Sequence(a): Sequence) -> Result<Json<input::Report>> {
+async fn act(
+    State(s): State<App>,
+    Sequence(a): Sequence,
+) -> Result<Json<InputResponse<input::Report>>> {
     let (_, rx) = s.input.submit(a).await?;
     rx.await
-        .map(Json)
+        .map(reply)
         .map_err(|e| Error::new(Code::Internal, e))
 }

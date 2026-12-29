@@ -38,7 +38,8 @@ try {
   for (const t of tools) {
     assert.equal(!!t.outputSchema, !["observe", "act_and_observe"].includes(t.name), t.name);
   }
-  await call("status");
+  const instance_id = (await call("status")).structuredContent?.instance_id;
+  assert(typeof instance_id === "string");
   for (const kind of ["input", "video", "audio"]) {
     if (kind !== "input") {
       const off = await call("disconnect_device", { kind });
@@ -53,9 +54,10 @@ try {
   const commands = [{ replace: {} }];
   const now = (await call("clock")).structuredContent?.now_us;
   assert(typeof now === "number");
-  const { structuredContent: job } = await call("dispatch", { commands, start_us: now + 60_000_000 });
+  const { structuredContent: job, _meta } = await call("dispatch", { instance_id, commands, start_us: now + 60_000_000 });
+  assert.equal(_meta?.instance_id, instance_id);
   assert(typeof job?.request_id === "string");
-  const key = { request_id: job.request_id };
+  const key = { instance_id, request_id: job.request_id };
   await call("observe", { after_us: now, wait_us: 1_000_000 });
   const progress = await call("poll", key);
   assert.deepEqual(progress.structuredContent?.captures, [{ slot: "latest", ok: true }]);
@@ -89,8 +91,9 @@ try {
   assert.equal(JSON.parse(error.content[0].text).code, "request_not_found");
   assert.equal(error.isError, true);
   assert.equal(error.structuredContent, undefined);
-  await call("cancel_all");
-  await call("stop");
+  for (const name of ["cancel_all", "stop"]) {
+    assert.equal((await call(name, { instance_id }))._meta?.instance_id, instance_id);
+  }
   await call("disconnect_device", { kind: "input" });
   console.log("TypeScript MCP OK");
 } finally {

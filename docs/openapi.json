@@ -7,7 +7,7 @@
       "name": "MIT",
       "identifier": "MIT"
     },
-    "version": "1.0.0"
+    "version": "1.1.0"
   },
   "servers": [
     {
@@ -787,7 +787,8 @@
                           ]
                         }
                       }
-                    ]
+                    ],
+                    "instance_id": "b16b6f51c9c14d45bfc960f463a61cc0"
                   }
                 }
               }
@@ -806,6 +807,7 @@
                 "examples": {
                   "success": {
                     "value": {
+                      "instance_id": "b16b6f51c9c14d45bfc960f463a61cc0",
                       "reason": null,
                       "request_id": "b16b6f51c9c14d45bfc960f463a61cc0-r17",
                       "sent": 2,
@@ -820,6 +822,7 @@
                   },
                   "write_failed": {
                     "value": {
+                      "instance_id": "b16b6f51c9c14d45bfc960f463a61cc0",
                       "reason": {
                         "code": "write_failed",
                         "detail": "書き込みに失敗しました"
@@ -875,7 +878,7 @@
             "$ref": "#/components/responses/method_not_allowed"
           },
           "409": {
-            "description": "`unsupported_input` 接続機器の対応機能を status の input.capabilities で確認してください。\n\n`disconnected` 機器が未接続、または処理中に切断されました。\n\n`queue_full` 展開後の命令が予約の空き枠に収まりません。",
+            "description": "`instance_mismatch` 指定された起動と一致しません。条件を外したり ID を差し替えたりして自動再送しないでください。\n\n`unsupported_input` 接続機器の対応機能を status の input.capabilities で確認してください。\n\n`disconnected` 機器が未接続、または処理中に切断されました。\n\n`queue_full` 展開後の命令が予約の空き枠に収まりません。",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -889,6 +892,16 @@
                       "status": 409,
                       "title": "機器が接続されていません",
                       "type": "urn:iota:disconnected"
+                    }
+                  },
+                  "instance_mismatch": {
+                    "value": {
+                      "code": "instance_mismatch",
+                      "detail": "指定された起動と一致しません。条件を外したり ID を差し替えたりして自動再送しないでください。",
+                      "pointer": "/instance_id",
+                      "status": 409,
+                      "title": "IOTA の起動識別子が一致しません",
+                      "type": "urn:iota:instance_mismatch"
                     }
                   },
                   "queue_full": {
@@ -955,6 +968,7 @@
               "examples": {
                 "cancel": {
                   "value": {
+                    "instance_id": "b16b6f51c9c14d45bfc960f463a61cc0",
                     "request_id": "b16b6f51c9c14d45bfc960f463a61cc0-r17"
                   }
                 }
@@ -974,6 +988,7 @@
                 "examples": {
                   "cancelled": {
                     "value": {
+                      "instance_id": "b16b6f51c9c14d45bfc960f463a61cc0",
                       "reason": {
                         "code": "cancel",
                         "detail": "この要求の予約を取り消しました"
@@ -1022,6 +1037,28 @@
           "405": {
             "$ref": "#/components/responses/method_not_allowed"
           },
+          "409": {
+            "description": "`instance_mismatch` 指定された起動と一致しません。条件を外したり ID を差し替えたりして自動再送しないでください。",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "examples": {
+                  "instance_mismatch": {
+                    "value": {
+                      "code": "instance_mismatch",
+                      "detail": "指定された起動と一致しません。条件を外したり ID を差し替えたりして自動再送しないでください。",
+                      "pointer": "/instance_id",
+                      "status": 409,
+                      "title": "IOTA の起動識別子が一致しません",
+                      "type": "urn:iota:instance_mismatch"
+                    }
+                  }
+                }
+              }
+            }
+          },
           "413": {
             "$ref": "#/components/responses/payload_too_large"
           },
@@ -1059,9 +1096,18 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/Empty"
+                "$ref": "#/components/schemas/InputGuard"
               },
-              "example": {}
+              "examples": {
+                "guarded": {
+                  "value": {
+                    "instance_id": "b16b6f51c9c14d45bfc960f463a61cc0"
+                  }
+                },
+                "unconditional": {
+                  "value": {}
+                }
+              }
             }
           },
           "required": true
@@ -1077,7 +1123,8 @@
                 "examples": {
                   "cancellation": {
                     "value": {
-                      "cancelled": 1
+                      "cancelled": 1,
+                      "instance_id": "b16b6f51c9c14d45bfc960f463a61cc0"
                     }
                   }
                 }
@@ -1092,6 +1139,28 @@
           },
           "405": {
             "$ref": "#/components/responses/method_not_allowed"
+          },
+          "409": {
+            "description": "`instance_mismatch` 指定された起動と一致しません。条件を外したり ID を差し替えたりして自動再送しないでください。",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "examples": {
+                  "instance_mismatch": {
+                    "value": {
+                      "code": "instance_mismatch",
+                      "detail": "指定された起動と一致しません。条件を外したり ID を差し替えたりして自動再送しないでください。",
+                      "pointer": "/instance_id",
+                      "status": 409,
+                      "title": "IOTA の起動識別子が一致しません",
+                      "type": "urn:iota:instance_mismatch"
+                    }
+                  }
+                }
+              }
+            }
           },
           "413": {
             "$ref": "#/components/responses/payload_too_large"
@@ -1506,7 +1575,8 @@
                           ]
                         }
                       }
-                    ]
+                    ],
+                    "instance_id": "b16b6f51c9c14d45bfc960f463a61cc0"
                   }
                 }
               }
@@ -1525,6 +1595,7 @@
                 "examples": {
                   "accepted": {
                     "value": {
+                      "instance_id": "b16b6f51c9c14d45bfc960f463a61cc0",
                       "request_id": "b16b6f51c9c14d45bfc960f463a61cc0-r17",
                       "start_us": 5000000
                     }
@@ -1570,7 +1641,7 @@
             "$ref": "#/components/responses/method_not_allowed"
           },
           "409": {
-            "description": "`unsupported_input` 接続機器の対応機能を status の input.capabilities で確認してください。\n\n`disconnected` 機器が未接続、または処理中に切断されました。\n\n`queue_full` 展開後の命令が予約の空き枠に収まりません。",
+            "description": "`instance_mismatch` 指定された起動と一致しません。条件を外したり ID を差し替えたりして自動再送しないでください。\n\n`unsupported_input` 接続機器の対応機能を status の input.capabilities で確認してください。\n\n`disconnected` 機器が未接続、または処理中に切断されました。\n\n`queue_full` 展開後の命令が予約の空き枠に収まりません。",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1584,6 +1655,16 @@
                       "status": 409,
                       "title": "機器が接続されていません",
                       "type": "urn:iota:disconnected"
+                    }
+                  },
+                  "instance_mismatch": {
+                    "value": {
+                      "code": "instance_mismatch",
+                      "detail": "指定された起動と一致しません。条件を外したり ID を差し替えたりして自動再送しないでください。",
+                      "pointer": "/instance_id",
+                      "status": 409,
+                      "title": "IOTA の起動識別子が一致しません",
+                      "type": "urn:iota:instance_mismatch"
                     }
                   },
                   "queue_full": {
@@ -1765,6 +1846,7 @@
               "examples": {
                 "wait": {
                   "value": {
+                    "instance_id": "b16b6f51c9c14d45bfc960f463a61cc0",
                     "request_id": "b16b6f51c9c14d45bfc960f463a61cc0-r17",
                     "wait_us": 220000
                   }
@@ -1785,6 +1867,7 @@
                 "examples": {
                   "cancelled": {
                     "value": {
+                      "instance_id": "b16b6f51c9c14d45bfc960f463a61cc0",
                       "reason": {
                         "code": "cancel",
                         "detail": "この要求の予約を取り消しました"
@@ -1801,6 +1884,7 @@
                   },
                   "completed": {
                     "value": {
+                      "instance_id": "b16b6f51c9c14d45bfc960f463a61cc0",
                       "reason": null,
                       "request_id": "b16b6f51c9c14d45bfc960f463a61cc0-r17",
                       "sent": 2,
@@ -1815,6 +1899,7 @@
                   },
                   "failed": {
                     "value": {
+                      "instance_id": "b16b6f51c9c14d45bfc960f463a61cc0",
                       "reason": {
                         "code": "write_failed",
                         "detail": "書き込みに失敗しました"
@@ -1831,6 +1916,7 @@
                   },
                   "running": {
                     "value": {
+                      "instance_id": "b16b6f51c9c14d45bfc960f463a61cc0",
                       "reason": null,
                       "request_id": "b16b6f51c9c14d45bfc960f463a61cc0-r17",
                       "sent": 1,
@@ -1875,6 +1961,28 @@
           },
           "405": {
             "$ref": "#/components/responses/method_not_allowed"
+          },
+          "409": {
+            "description": "`instance_mismatch` 指定された起動と一致しません。条件を外したり ID を差し替えたりして自動再送しないでください。",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "examples": {
+                  "instance_mismatch": {
+                    "value": {
+                      "code": "instance_mismatch",
+                      "detail": "指定された起動と一致しません。条件を外したり ID を差し替えたりして自動再送しないでください。",
+                      "pointer": "/instance_id",
+                      "status": 409,
+                      "title": "IOTA の起動識別子が一致しません",
+                      "type": "urn:iota:instance_mismatch"
+                    }
+                  }
+                }
+              }
+            }
           },
           "413": {
             "$ref": "#/components/responses/payload_too_large"
@@ -2041,9 +2149,18 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/Empty"
+                "$ref": "#/components/schemas/InputGuard"
               },
-              "example": {}
+              "examples": {
+                "guarded": {
+                  "value": {
+                    "instance_id": "b16b6f51c9c14d45bfc960f463a61cc0"
+                  }
+                },
+                "unconditional": {
+                  "value": {}
+                }
+              }
             }
           },
           "required": true
@@ -2059,7 +2176,8 @@
                 "examples": {
                   "released": {
                     "value": {
-                      "cancelled": 1
+                      "cancelled": 1,
+                      "instance_id": "b16b6f51c9c14d45bfc960f463a61cc0"
                     }
                   }
                 }
@@ -2074,6 +2192,28 @@
           },
           "405": {
             "$ref": "#/components/responses/method_not_allowed"
+          },
+          "409": {
+            "description": "`instance_mismatch` 指定された起動と一致しません。条件を外したり ID を差し替えたりして自動再送しないでください。",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "examples": {
+                  "instance_mismatch": {
+                    "value": {
+                      "code": "instance_mismatch",
+                      "detail": "指定された起動と一致しません。条件を外したり ID を差し替えたりして自動再送しないでください。",
+                      "pointer": "/instance_id",
+                      "status": 409,
+                      "title": "IOTA の起動識別子が一致しません",
+                      "type": "urn:iota:instance_mismatch"
+                    }
+                  }
+                }
+              }
+            }
           },
           "413": {
             "$ref": "#/components/responses/payload_too_large"
@@ -3169,6 +3309,11 @@
       "Cancel": {
         "additionalProperties": false,
         "properties": {
+          "instance_id": {
+            "description": "status の instance_id と一致する起動でだけ実行する。省略時は照合しない。",
+            "minLength": 1,
+            "type": "string"
+          },
           "request_id": {
             "description": "dispatch が返した request_id をそのまま渡す。再起動後は無効。",
             "minLength": 1,
@@ -3187,9 +3332,15 @@
             "format": "uint",
             "minimum": 0,
             "type": "integer"
+          },
+          "instance_id": {
+            "description": "この操作を受け付けた起動の ID。照会・取消では予約を登録した起動と一致する。",
+            "minLength": 1,
+            "type": "string"
           }
         },
         "required": [
+          "instance_id",
           "cancelled"
         ],
         "type": "object"
@@ -3527,6 +3678,17 @@
           "failed"
         ],
         "type": "string"
+      },
+      "InputGuard": {
+        "additionalProperties": false,
+        "properties": {
+          "instance_id": {
+            "description": "status の instance_id と一致する起動でだけ実行する。省略時は照合しない。",
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "type": "object"
       },
       "InputProgress": {
         "enum": [
@@ -4006,6 +4168,11 @@
       "Poll": {
         "additionalProperties": false,
         "properties": {
+          "instance_id": {
+            "description": "status の instance_id と一致する起動でだけ実行する。省略時は照合しない。",
+            "minLength": 1,
+            "type": "string"
+          },
           "request_id": {
             "description": "dispatch が返した request_id をそのまま渡す。再起動後は無効。",
             "minLength": 1,
@@ -4141,6 +4308,11 @@
       },
       "Receipt": {
         "properties": {
+          "instance_id": {
+            "description": "この操作を受け付けた起動の ID。照会・取消では予約を登録した起動と一致する。",
+            "minLength": 1,
+            "type": "string"
+          },
           "request_id": {
             "description": "操作ごとに発行される不透明な文字列。照会と個別取消に使えるのは dispatch の要求だけ。",
             "minLength": 1,
@@ -4155,6 +4327,7 @@
           }
         },
         "required": [
+          "instance_id",
           "request_id",
           "start_us"
         ],
@@ -4202,6 +4375,11 @@
       },
       "Result": {
         "properties": {
+          "instance_id": {
+            "description": "この操作を受け付けた起動の ID。照会・取消では予約を登録した起動と一致する。",
+            "minLength": 1,
+            "type": "string"
+          },
           "reason": {
             "anyOf": [
               {
@@ -4251,6 +4429,7 @@
           }
         },
         "required": [
+          "instance_id",
           "request_id",
           "start_us",
           "status",
@@ -4281,6 +4460,11 @@
             },
             "minItems": 1,
             "type": "array"
+          },
+          "instance_id": {
+            "description": "status の instance_id と一致する起動でだけ実行する。省略時は照合しない。",
+            "minLength": 1,
+            "type": "string"
           },
           "start_us": {
             "description": "開始予定の QPC 時刻（µs）。省略時は相対列なら受付時刻、絶対列なら最小の at_us。絶対列ではその最小値以前に限る。",

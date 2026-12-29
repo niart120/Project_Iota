@@ -39,9 +39,9 @@ def marker(kind, buf):
     return bits % 2**64, bits >> 64
 
 
-def launch(exe, root, config, *, stderr=None):
+def launch(exe, root, config, *, stderr=None, port=0):
     with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
+        sock.bind(("127.0.0.1", port))
         port = sock.getsockname()[1]
     cfg = root / "config.toml"
     cfg.write_text(f"port={port}\n" + config)

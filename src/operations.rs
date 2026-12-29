@@ -29,6 +29,13 @@ pub fn args<T: DeserializeOwned>(v: Value) -> Result<T> {
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Empty {}
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct InputGuard {
+    /// status の instance_id と一致する起動でだけ実行する。省略時は照合しない。
+    #[schemars(default,with="String",length(min=1),transform=no_null_default)]
+    instance_id: Option<String>,
+}
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[schemars(rename = "Device")]
@@ -108,6 +115,9 @@ impl InputConnect {
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Cancel {
+    /// status の instance_id と一致する起動でだけ実行する。省略時は照合しない。
+    #[schemars(default,with="String",length(min=1),transform=no_null_default)]
+    instance_id: Option<String>,
     #[schemars(length(min = 1))]
     /// dispatch が返した request_id をそのまま渡す。再起動後は無効。
     pub request_id: String,
@@ -115,6 +125,9 @@ pub struct Cancel {
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Poll {
+    /// status の instance_id と一致する起動でだけ実行する。省略時は照合しない。
+    #[schemars(default,with="String",length(min=1),transform=no_null_default)]
+    pub instance_id: Option<String>,
     #[schemars(length(min = 1))]
     /// dispatch が返した request_id をそのまま渡す。再起動後は無効。
     pub request_id: String,
@@ -256,12 +269,21 @@ impl Server {
         Ok(n)
     }
     pub async fn poll(&self, p: Poll) -> Result<input::Report> {
-        self.input
-            .poll(
-                ids::request_number(&p.request_id)?,
-                self.wait(p.wait_us.unwrap_or(0))?,
-            )
-            .await
+        let wait = self.wait(p.wait_us.unwrap_or(0))?;
+        let id = ids::request_number(&p.request_id, p.instance_id.as_deref())?;
+        self.input.poll(id, wait).await
+    }
+    pub async fn cancel(&self, p: Cancel) -> Result<input::Report> {
+        let id = ids::request_number(&p.request_id, p.instance_id.as_deref())?;
+        self.input.cancel(id).await
+    }
+    pub async fn cancel_all(&self, guard: InputGuard) -> Result<input::Cancelled> {
+        ids::check_instance(guard.instance_id.as_deref())?;
+        self.input.cancel_all().await
+    }
+    pub async fn stop(&self, guard: InputGuard) -> Result<input::Cancelled> {
+        ids::check_instance(guard.instance_id.as_deref())?;
+        self.input.stop().await
     }
     pub async fn input_connect(&self, a: InputConnect) -> Result<input::InputStatus> {
         let target = a.target()?;
