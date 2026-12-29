@@ -204,7 +204,7 @@
           "audio"
         ],
         "summary": "音声の取得と配信を停止する",
-        "description": "音声の取得と連続配信を終了する。同じ Ponkan で映像側が取得中であれば機器の接続を維持する。\n成功時は切断処理を行った世代の未接続状態を返すため、並行して再接続された可能性がある場合は `/audio/status` で最新状態を確認する。解放待ちで取得側が失敗した場合は `device_error`、待機期限を超えた場合は `release_timeout` を返す。",
+        "description": "音声の取得と連続配信を終了する。同じ Ponkan で映像側が取得中であれば機器の接続を維持する。未接続時や異常時でも成功し、直前の異常状態と `error` を解消する。\n成功時は切断処理を行った世代の未接続状態を返すため、並行して再接続された可能性がある場合は `/audio/status` で最新状態を確認する。解放待ちで取得側が失敗した場合は `device_error`、待機期限を超えた場合は `release_timeout` を返す。",
         "operationId": "audio_disconnect",
         "requestBody": {
           "content": {
@@ -2015,7 +2015,7 @@
           "input"
         ],
         "summary": "入力機器の状態と未送信命令数を確認する",
-        "description": "`status` は接続状態を示す。`target` は実効速度を含む接続設定で、再接続時の `/input/connect` にそのまま渡せる。`state.buttons` は押下中のボタンを示し、利用可能な操作は `capabilities` で確認する。未接続時は `state` と `capabilities` が `null` になる。",
+        "description": "`status` は接続状態を示す。`target` は実効速度を含む接続設定で、再接続時の `/input/connect` にそのまま渡せる。`state.buttons` は押下中のボタンを示し、利用可能な操作は `capabilities` で確認する。未接続時と異常時（`failed`）は `target`・`state`・`capabilities` が `null` になる。",
         "operationId": "input_status",
         "requestBody": {
           "content": {
@@ -2556,7 +2556,7 @@
           "video"
         ],
         "summary": "映像の取得と配信を停止する",
-        "description": "映像の取得と連続配信を終了する。同じ Ponkan で音声側が取得中であれば機器の接続を維持する。\n成功時は切断処理を行った世代の未接続状態を返すため、並行して再接続された可能性がある場合は `/video/status` で最新状態を確認する。解放待ちで取得側が失敗した場合は `device_error`、待機期限を超えた場合は `release_timeout` を返す。",
+        "description": "映像の取得と連続配信を終了する。同じ Ponkan で音声側が取得中であれば機器の接続を維持する。未接続時や異常時でも成功し、直前の異常状態と `error` を解消する。\n成功時は切断処理を行った世代の未接続状態を返すため、並行して再接続された可能性がある場合は `/video/status` で最新状態を確認する。解放待ちで取得側が失敗した場合は `device_error`、待機期限を超えた場合は `release_timeout` を返す。",
         "operationId": "video_disconnect",
         "requestBody": {
           "content": {

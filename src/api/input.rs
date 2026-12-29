@@ -70,7 +70,7 @@ async fn disconnect(State(s): State<App>, _: Args<Empty>) -> Result<Json<input::
 }
 /// 入力機器の状態と未送信命令数を確認する
 ///
-/// `status` は接続状態を示す。`target` は実効速度を含む接続設定で、再接続時の `/input/connect` にそのまま渡せる。`state.buttons` は押下中のボタンを示し、利用可能な操作は `capabilities` で確認する。未接続時は `state` と `capabilities` が `null` になる。
+/// `status` は接続状態を示す。`target` は実効速度を含む接続設定で、再接続時の `/input/connect` にそのまま渡せる。`state.buttons` は押下中のボタンを示し、利用可能な操作は `capabilities` で確認する。未接続時と異常時（`failed`）は `target`・`state`・`capabilities` が `null` になる。
 #[utoipa::path(post, path = "/status", tag = "input", operation_id = "input_status",
     request_body(content = ref(schema::<Empty>()), example = json!({})),
     responses((status = 200, description = "現在の入力機器の状態。", body = ref(schema::<input::InputStatus>()),
