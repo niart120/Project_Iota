@@ -158,13 +158,13 @@ pub struct Observe {
 impl Observe {
     pub fn checked(self) -> Result<Self> {
         if self.max_width == Some(0) {
-            return Err(invalid("max_width >= 1").at("/max_width"));
+            return Err(invalid("max_width は 1 以上で指定してください").at("/max_width"));
         }
         if self.max_height == Some(0) {
-            return Err(invalid("max_height >= 1").at("/max_height"));
+            return Err(invalid("max_height は 1 以上で指定してください").at("/max_height"));
         }
         if self.after_us.is_some_and(|n| n < 0) {
-            return Err(invalid("after_us >= 0").at("/after_us"));
+            return Err(invalid("after_us は 0 以上で指定してください").at("/after_us"));
         }
         Ok(self)
     }
@@ -264,7 +264,11 @@ impl Server {
     }
     pub fn wait(&self, n: i64) -> Result<i64> {
         if !(0..=self.c.wait_us).contains(&n) {
-            return Err(invalid(format!("wait_us outside 0..={}", self.c.wait_us)).at("/wait_us"));
+            return Err(invalid(format!(
+                "wait_us は 0～{} の範囲で指定してください",
+                self.c.wait_us
+            ))
+            .at("/wait_us"));
         }
         Ok(n)
     }

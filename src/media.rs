@@ -207,7 +207,7 @@ impl Slots {
             if !current.track.closed() {
                 return Err(Error::new(
                     crate::Code::AlreadyConnected,
-                    "切断後に接続してください",
+                    "先に現在の取得元を切断してください",
                 ));
             }
             if current.source.releasing() {
@@ -373,7 +373,7 @@ impl Media {
         let log = self.log.clone();
         let device = session.source.device.clone();
         self.monitors.spawn(async move {
-            let error = format!("{device} {} 取得タイムアウト", kind.name());
+            let error = format!("{device} ({}) の取得がタイムアウトしました", kind.name());
             if track.watch_timeout(timeout_us, &error).await {
                 log.error(&error);
             }
@@ -435,7 +435,7 @@ impl Media {
         if !valid_device(kind, &device) {
             return Err(Error::new(
                 crate::Code::InvalidArgument,
-                "device を list から選択してください",
+                "機器一覧から取得した device を指定してください",
             ));
         }
         let [session] = self.start([kind], &device);
@@ -506,7 +506,7 @@ impl Media {
         if generation.is_some_and(|g| g != actual) {
             return Err(Error::new(
                 crate::Code::FormatChanged,
-                "形式を再取得してください",
+                "接続世代が変わりました。形式を再取得してください",
             ));
         }
         let mut change = track.changed.subscribe();

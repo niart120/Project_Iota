@@ -71,9 +71,9 @@ pub(super) fn run(device: &str, sink: &Sink) -> std::result::Result<(), String> 
     let mut matching = devices.iter().filter(|d| key(d) == device);
     let selected = matching
         .next()
-        .ok_or("指定された Ponkan が見つかりません")?;
+        .ok_or_else(|| format!("指定された Ponkan が見つかりません: {device}"))?;
     if matching.next().is_some() {
-        return Err("Ponkan のシリアル番号が重複しています".into());
+        return Err(format!("Ponkan のシリアル番号が重複しています: {device}"));
     }
     let mut handle = selected.connect().map_err(|e| e.to_string())?;
     sink.source.open_ponkan();

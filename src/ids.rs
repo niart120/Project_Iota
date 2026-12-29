@@ -38,7 +38,7 @@ pub fn check_instance(expected: Option<&str>) -> Result<()> {
         Some(id) if id == instance() => Ok(()),
         Some(_) => Err(Error::new(
             Code::InstanceMismatch,
-            "指定された起動とは異なるため、要求を受け付けませんでした。",
+            "指定された起動 ID と一致しないため、要求を受け付けませんでした",
         )
         .at("/instance_id")),
     }
@@ -53,7 +53,7 @@ pub fn request_number(key: &str, expected: Option<&str>) -> Result<u64> {
     parse(key, "-r").ok_or_else(|| {
         Error::new(
             Code::RequestNotFound,
-            "この起動で受け付けた非同期要求の ID が必要です",
+            "現在の起動で受け付けた非同期要求の request_id を指定してください",
         )
     })
 }
@@ -63,5 +63,10 @@ pub fn generation_number(key: &str) -> Result<u64> {
             Error::new(Code::InvalidArgument, "generation に空文字は使えません").at("/generation"),
         );
     }
-    parse(key, "-g").ok_or_else(|| Error::new(Code::FormatChanged, "形式を再取得してください"))
+    parse(key, "-g").ok_or_else(|| {
+        Error::new(
+            Code::FormatChanged,
+            "接続世代が変わりました。形式を再取得してください",
+        )
+    })
 }

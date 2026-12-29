@@ -193,7 +193,7 @@ impl TryFrom<Fields> for Row {
         match (patch, replace) {
             (Some(patch), None) => Ok(Self::Patch(PatchRow { timing, patch })),
             (None, Some(replace)) => Ok(Self::Replace(ReplaceRow { timing, replace })),
-            _ => Err("patch または replace のどちらか一つを指定してください"),
+            _ => Err("patch または replace のどちらか 1 つを指定してください"),
         }
     }
 }
@@ -215,12 +215,12 @@ impl Row {
     fn check(&self, index: usize) -> Result<()> {
         let t = self.timing();
         if t.offset_us.is_some_and(|n| n < 0) {
-            return Err(
-                invalid("offset_us >= 0 が必要です").at(format!("/commands/{index}/offset_us"))
-            );
+            return Err(invalid("offset_us は 0 以上で指定してください")
+                .at(format!("/commands/{index}/offset_us")));
         }
         if t.hold_us.is_some_and(|n| n <= 0) {
-            return Err(invalid("hold_us > 0 が必要です").at(format!("/commands/{index}/hold_us")));
+            return Err(invalid("hold_us は 1 以上で指定してください")
+                .at(format!("/commands/{index}/hold_us")));
         }
         let changes = self.changes();
         if matches!(self, Self::Patch(_)) && changes.is_empty() {
@@ -287,7 +287,7 @@ impl Changes<'_> {
         for (key, values) in [(self.press_key, self.press), ("release", self.release)] {
             for (j, name) in values.iter().enumerate() {
                 if !seen.insert(name) {
-                    return Err(invalid("同じボタンの指定が重複")
+                    return Err(invalid("同じボタンが重複して指定されています")
                         .at(format!("/commands/{index}/{}/{key}/{j}", self.key)));
                 }
             }
@@ -296,8 +296,10 @@ impl Changes<'_> {
             if let Some(stick) = stick
                 && let Some(axis) = stick.iter().position(|n| !(-100..=100).contains(n))
             {
-                return Err(invalid(format!("stick {stick:?}: -100..100 が必要です"))
-                    .at(format!("/commands/{index}/{}/{name}/{axis}", self.key)));
+                return Err(
+                    invalid("スティックの各軸は -100～100 の範囲で指定してください")
+                        .at(format!("/commands/{index}/{}/{name}/{axis}", self.key)),
+                );
             }
         }
         if let Some(touch) = self.touch {
@@ -305,24 +307,26 @@ impl Changes<'_> {
                 [] => {}
                 [x, y] => {
                     if *x >= 320 {
-                        return Err(invalid("タッチの x 座標は 0..319 で指定してください")
+                        return Err(invalid("タッチの x 座標は 0～319 の範囲で指定してください")
                             .at(format!("/commands/{index}/{}/touch/0", self.key)));
                     }
                     if *y >= 240 {
-                        return Err(invalid("タッチの y 座標は 0..239 で指定してください")
+                        return Err(invalid("タッチの y 座標は 0～239 の範囲で指定してください")
                             .at(format!("/commands/{index}/{}/touch/1", self.key)));
                     }
                 }
                 _ => {
-                    return Err(invalid("touch: [x,y] または解除 [] が必要です")
-                        .at(format!("/commands/{index}/{}/touch", self.key)));
+                    return Err(invalid(
+                        "touch は座標 [x, y] または解除用の [] で指定してください",
+                    )
+                    .at(format!("/commands/{index}/{}/touch", self.key)));
                 }
             }
         }
         self.check_buttons(index, super::device::known_button, |name| {
             Error::new(
                 crate::Code::InvalidArgument,
-                format!("未知のボタン名 {name}"),
+                format!("未知のボタン名です: {name}"),
             )
         })
     }

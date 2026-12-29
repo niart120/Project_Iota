@@ -109,7 +109,7 @@ async fn finish_action(
                 }));
                 Err(Error::new(
                     Code::Internal,
-                    "画像変換タスクが異常終了しました",
+                    "画像の変換処理で内部エラーが発生しました",
                 ))
             }
             // 入力取消・失敗で未着手になった末尾の枠。
@@ -147,34 +147,35 @@ pub(super) async fn latest(s: &Server, result: input::Report, dims: Observe) -> 
 }
 
 fn notice(report: &input::Report, missing: bool) -> Option<&'static str> {
-    if missing {
-        return Some(missing_notice(report.status));
-    }
-    match report.status {
-        input::Status::Cancelled if report.sent > 0 => Some(
-            "入力は途中で取り消されました。解除予約も消えたため status で押下状態を確認し、自動再送しないでください。",
+    match (report.status, missing) {
+        (input::Status::Failed, true) => Some(
+            "入力に失敗し、画像にも欠落があります。送信済み件数と機器状態を確認し、操作列を自動再送しないでください。",
         ),
-        input::Status::Cancelled => {
+        (input::Status::Failed, false) => Some(
+            "入力に失敗しました。送信済み件数と機器状態を確認し、操作列を自動再送しないでください。",
+        ),
+        (input::Status::Cancelled, true) if report.sent > 0 => Some(
+            "入力は途中で取り消され、画像にも欠落があります。解除予約も消えたため status で押下状態を確認し、操作列を自動再送しないでください。",
+        ),
+        (input::Status::Cancelled, true) => Some(
+            "入力は送信前に取り消され、画像にも欠落があります。再操作の前に status を確認してください。",
+        ),
+        (input::Status::Cancelled, false) if report.sent > 0 => Some(
+            "入力は途中で取り消されました。解除予約も消えたため status で押下状態を確認し、操作列を自動再送しないでください。",
+        ),
+        (input::Status::Cancelled, false) => {
             Some("入力は送信前に取り消されました。再操作の前に status を確認してください。")
         }
-        input::Status::Failed => {
-            Some("入力に失敗しました。送信済み件数と機器状態を確認し、自動再送しないでください。")
-        }
+        (input::Status::Completed, true) => Some(
+            "入力は完了しましたが、画像に欠落があります。再入力せず、status で映像を確認してから observe を使ってください。",
+        ),
+        (input::Status::Pending, true) => Some(
+            "操作は受付済みですが、画像に欠落があります。再送せず同じ request_id で poll してください。",
+        ),
+        (input::Status::Running, true) => Some(
+            "操作は実行中ですが、画像に欠落があります。再送せず同じ request_id で poll してください。",
+        ),
         _ => None,
-    }
-}
-
-fn missing_notice(status: input::Status) -> &'static str {
-    match status {
-        input::Status::Completed => {
-            "入力は完了しました。画像に欠落があります。再入力せず、status で映像を確認して observe を使ってください。"
-        }
-        input::Status::Running | input::Status::Pending => {
-            "操作は受付済みです。画像に欠落があります。再送せず同じ ID で poll してください。"
-        }
-        _ => {
-            "画像に欠落があります。入力済み件数と現在の押下状態を確認し、操作列を自動再送しないでください。"
-        }
     }
 }
 

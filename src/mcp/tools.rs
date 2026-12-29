@@ -15,13 +15,16 @@ fn input_reply(value: impl serde::Serialize) -> CallToolResult {
 // 通信が終わったら応答用の待機と撮影だけを破棄する。入力の所有者には通知しない。
 async fn while_connected<T>(
     ct: CancellationToken,
+    continues_input: bool,
     response: impl Future<Output = Result<T>>,
 ) -> Result<T> {
     ct.run_until_cancelled(response).await.ok_or_else(|| {
-        Error::new(
-            crate::Code::Cancelled,
-            "通信切断のため応答処理を中断しました。受理済みの入力は継続します",
-        )
+        let detail = if continues_input {
+            "通信切断のため応答処理を中断しました。受理済みの入力は継続します"
+        } else {
+            "通信切断のため応答処理を中断しました"
+        };
+        Error::new(crate::Code::Cancelled, detail)
     })?
 }
 
@@ -90,7 +93,7 @@ impl Iota {
         ct: CancellationToken,
         Args(opts): Args<Observe>,
     ) -> Result<CallToolResult> {
-        while_connected(ct, async {
+        while_connected(ct, false, async {
             let dims = opts.for_mcp(&self.app.c)?;
             let (img, image_meta) = capture::image(self.app.snapshot(dims, None).await).await?;
             let meta = rmcp::object!({"captures": [{"slot": "latest", "image": image_meta}]});
@@ -119,7 +122,12 @@ impl Iota {
         ct: CancellationToken,
         action: WithImage<input::Request>,
     ) -> Result<CallToolResult> {
-        while_connected(ct, capture::act(&self.app, action.request, action.dims)).await
+        while_connected(
+            ct,
+            true,
+            capture::act(&self.app, action.request, action.dims),
+        )
+        .await
     }
 
     /// dispatch の request_id で進捗と照会応答時の画像を取得する。寸法と時間は小数点・指数なしの整数で、ゼロは 0 と書く。wait_us は省略・0 で即時、指定時は終了か時間満了まで待つ。照会成功時も input.status と input.sent を確認する。pending/running なら同じ request_id で再照会する。completed は送信完了。failed/cancelled でも送信済みの命令があり得る。画像の枠名 latest は照会時の最新画像で、実行中でも返る。完了時の画像は保存しない。captures[0].ok が false なら画像はなく、入力を再送しない。
@@ -129,7 +137,7 @@ impl Iota {
         annotations(read_only_hint = true, destructive_hint = false, idempotent_hint = true, open_world_hint = true)
     )]
     async fn poll(&self, ct: CancellationToken, query: WithImage<Poll>) -> Result<CallToolResult> {
-        while_connected(ct, async {
+        while_connected(ct, false, async {
             let report = self.app.poll(query.request).await?;
             Ok(capture::latest(&self.app, report, query.dims).await)
         })
@@ -190,7 +198,7 @@ impl Iota {
         ct: CancellationToken,
         Args(target): Args<Target>,
     ) -> Result<Json<Candidates>> {
-        while_connected(ct, async {
+        while_connected(ct, false, async {
             Ok(Json(match target.kind {
                 Channel::Input => Candidates::Input(self.app.ports().await?),
                 Channel::Video => Candidates::Video(self.app.devices(Video).await?),

@@ -72,7 +72,8 @@ fn string(d: &IMFActivate, key: &GUID) -> WinResult<String> {
         let len = d.GetStringLength(key)? as usize;
         let mut buf = vec![0; len + 1];
         d.GetString(key, &mut buf, None)?;
-        String::from_utf16(&buf[..len]).map_err(|_| error("不正なデバイス文字列"))
+        String::from_utf16(&buf[..len])
+            .map_err(|_| error("デバイス文字列を UTF-16 から変換できません"))
     }
 }
 
@@ -121,7 +122,7 @@ fn dimensions(t: &IMFMediaType) -> WinResult<(u32, u32, f64)> {
             || d == 0
             || w.checked_mul(h).and_then(|p| p.checked_mul(4)).is_none()
         {
-            return Err(error("無効な画像寸法またはフレームレート"));
+            return Err(error("画像寸法またはフレームレートが無効です"));
         }
         Ok((w, h, f64::from(n) / f64::from(d)))
     }
@@ -303,7 +304,7 @@ struct Callback {
 fn check_read(status: HRESULT, flags: u32) -> WinResult<()> {
     status.ok()?;
     if flags & (MF_SOURCE_READERF_ERROR.0 | MF_SOURCE_READERF_ENDOFSTREAM.0) as u32 != 0 {
-        return Err(error(format!("映像取得の終了 flags={flags}")));
+        return Err(error(format!("映像の取得が終了しました (flags={flags})")));
     }
     Ok(())
 }
@@ -332,7 +333,7 @@ impl Callback {
             check_read(status, flags)?;
             if stopping { Ok(None) } else { read().map(Some) }
         }))
-        .unwrap_or_else(|_| Err(error("映像コールバックの異常終了")));
+        .unwrap_or_else(|_| Err(error("映像コールバックが異常終了しました")));
         if let Some(frame) = result.transpose() {
             let _ = self.tx.try_send(frame);
         }
@@ -354,7 +355,10 @@ impl IMFSourceReaderCallback_Impl for Callback_Impl {
                 & (MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED.0
                     | MF_SOURCE_READERF_NATIVEMEDIATYPECHANGED.0) as u32
                 != 0;
-            let shape = *self.shape.get().ok_or_else(|| error("未設定の映像形式"))?;
+            let shape = *self
+                .shape
+                .get()
+                .ok_or_else(|| error("映像形式が設定されていません"))?;
             // 変更通知と同時に届いた標本は形式を再確認するまで解釈しない。
             let data = if changed {
                 None
@@ -486,7 +490,7 @@ pub(super) fn run(device: &str, sink: &Sink, timeout: Duration) -> Result<(), St
         let d = all
             .iter()
             .find(|d| id(d).is_ok_and(|v| v == device))
-            .ok_or_else(|| error(format!("映像デバイスが見つかりません {device}")))?;
+            .ok_or_else(|| error(format!("映像デバイスが見つかりません: {device}")))?;
         // SAFETY: このスレッドで対象機器を開き、reader の終了後に同じ機器を解放する。
         unsafe {
             let events = ReaderEvents::new();

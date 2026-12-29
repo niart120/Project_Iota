@@ -21,7 +21,7 @@ fn rejected(error: JsonRejection) -> Error {
 
 async fn json_body(req: Request, app: &App) -> Result<Value> {
     if req.uri().query().is_some() {
-        return Err(invalid("unexpected query"));
+        return Err(invalid("このパスではクエリ文字列を指定できません"));
     }
     // Json は application/*+json も許す。IOTA の POST は application/json に限定する。
     let mime = req
@@ -32,7 +32,7 @@ async fn json_body(req: Request, app: &App) -> Result<Value> {
     if !mime.is_some_and(|v| v.trim().eq_ignore_ascii_case("application/json")) {
         return Err(Error::new(
             Code::UnsupportedMediaType,
-            "application/json required",
+            "Content-Type に application/json を指定してください",
         ));
     }
 

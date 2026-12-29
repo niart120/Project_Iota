@@ -9,7 +9,8 @@ impl Timing {
     fn times(&self, start: i64, index: usize) -> Result<(i64, Option<i64>)> {
         let add = |base: i64, delta, field| {
             base.checked_add(delta).ok_or_else(|| {
-                invalid("予定時刻が i64 の範囲外です").at(format!("/commands/{index}/{field}"))
+                invalid("予定時刻が 64 ビット符号付き整数の上限を超えています")
+                    .at(format!("/commands/{index}/{field}"))
             })
         };
         let time = match self.at_us {
@@ -55,7 +56,8 @@ impl Request {
         let fields = object(value, "")?;
         if !allow_captures && fields.contains_key("capture_offsets_us") {
             return Err(
-                invalid("capture_offsets_us は act_and_observe 専用です").at("/capture_offsets_us")
+                invalid("capture_offsets_us は MCP の act_and_observe 専用です")
+                    .at("/capture_offsets_us"),
             );
         }
         let commands = value["commands"]
@@ -65,7 +67,10 @@ impl Request {
         if commands.len() > max {
             return Err(Error::new(
                 crate::Code::CommandLimitExceeded,
-                format!("操作列は {max} 行までです"),
+                format!(
+                    "操作列は {} 行あります。上限は {max} 行です",
+                    commands.len()
+                ),
             )
             .at("/commands"));
         }
@@ -75,7 +80,8 @@ impl Request {
                 if let Some(part) = map.get(key) {
                     let inner = object(part, format_args!("/commands/{i}/{key}"))?;
                     if inner.get("dpad").is_some_and(|v| !v.is_string()) {
-                        return Err(invalid("方向は文字列").at(format!("/commands/{i}/{key}/dpad")));
+                        return Err(invalid("dpad は文字列で指定してください")
+                            .at(format!("/commands/{i}/{key}/dpad")));
                     }
                 }
             }
@@ -93,7 +99,7 @@ impl Request {
             return Err(invalid("命令を 1 件以上指定してください").at("/commands"));
         }
         if self.start_us.is_some_and(|t| t < 0) {
-            return Err(invalid("start_us >= 0 が必要です").at("/start_us"));
+            return Err(invalid("start_us は 0 以上で指定してください").at("/start_us"));
         }
         let absolute = self.commands[0].timing().at_us.is_some();
         let mut earliest = i64::MAX;
@@ -111,9 +117,8 @@ impl Request {
                         .at(format!("/commands/{index}/offset_us")));
                 }
                 if at < 0 {
-                    return Err(
-                        invalid("at_us >= 0 が必要です").at(format!("/commands/{index}/at_us"))
-                    );
+                    return Err(invalid("at_us は 0 以上で指定してください")
+                        .at(format!("/commands/{index}/at_us")));
                 }
             }
             cmd.check(index)?;
@@ -123,7 +128,9 @@ impl Request {
         }
         let start = self.start_us.or(absolute.then_some(earliest));
         if self.start_us.is_some_and(|t| t > earliest) {
-            return Err(invalid("開始は最も早い at_us 以前にしてください").at("/start_us"));
+            return Err(
+                invalid("start_us は最も早い at_us 以前の時刻を指定してください").at("/start_us"),
+            );
         }
         let duration = end - start.unwrap_or(0);
         let mut prev = -1;
@@ -178,7 +185,7 @@ impl Prepared {
         if count > free {
             return Err(Error::new(
                 crate::Code::QueueFull,
-                format!("必要 {count}、予約枠の空き {free}"),
+                format!("展開後の命令数は {count} 件ですが、予約枠の空きは {free} 件です"),
             )
             .at("/commands"));
         }
