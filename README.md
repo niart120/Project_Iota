@@ -68,7 +68,7 @@ MCP の Streamable HTTP URL は `http://127.0.0.1:10740/mcp` です。実機を�
 | [クライアント開発ガイド](docs/client.md) | HTTP / MCP 共通ルール、実装例、応答の読み方、エラーと互換性 |
 | [入力 API と送信規則](docs/input.md) | シリアル接続、操作列（`patch`/`replace`）、時刻指定、予約・取消・停止 |
 | [映像・音声と Ponkan](docs/media.md) | 連続配信の受信例、PCM 形式、静止画取得、Ponkan 共有、解放待ち |
-| [Windows の映像・録音デバイス](docs/windows.md) | Media Foundation カメラ・WASAPI 録音の指定と解放処理 |
+| [Windows の映像・録音デバイス](docs/windows.md) | Media Foundation カメラ・WASAPI 録音の指定方法、取得方式、切断時の挙動 |
 | [OpenAPI 3.1](docs/openapi.json) / [MCP ツール定義](docs/mcp-tools.json) | 外部契約の機械可読定義 |
 
 ### 開発・設計・検証（リポジトリ専用）

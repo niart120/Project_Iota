@@ -35,7 +35,7 @@ fn closed() -> Error {
 fn missing() -> Error {
     Error::new(
         crate::Code::RequestNotFound,
-        "この ID の結果は保持されていません",
+        "指定された request_id の結果は保持されていません",
     )
 }
 fn disconnected() -> Error {

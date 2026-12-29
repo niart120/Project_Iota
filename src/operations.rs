@@ -143,10 +143,10 @@ pub(crate) struct Dimension(#[schemars(range(min=1,max=u32::MAX))] u32);
 #[serde(deny_unknown_fields)]
 pub struct Observe {
     #[schemars(with="Dimension",default,transform=crate::operations::no_null_default)]
-    /// この観測の上限幅（ピクセル）。縦横比を保って縮小し、拡大しない。省略時は原寸のまま返す。
+    /// この観測の上限幅（ピクセル）。省略した場合は元画像の幅を上限とする。指定された幅と高さの上限に収まるよう、縦横比を保って縮小し、拡大しない。
     pub max_width: Option<u32>,
     #[schemars(with="Dimension",default,transform=crate::operations::no_null_default)]
-    /// この観測の上限高さ（ピクセル）。縦横比を保って縮小し、拡大しない。省略時は原寸のまま返す。
+    /// この観測の上限高さ（ピクセル）。省略した場合は元画像の高さを上限とする。指定された幅と高さの上限に収まるよう、縦横比を保って縮小し、拡大しない。
     pub max_height: Option<u32>,
     #[schemars(with="i64",default,transform=crate::operations::no_null_default,range(min=0,max=i64::MAX))]
     /// 取得時刻がこの QPC 時刻（マイクロ秒）を厳密に超える画像を待つ。

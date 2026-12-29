@@ -66,7 +66,7 @@ pub fn generation_number(key: &str) -> Result<u64> {
     parse(key, "-g").ok_or_else(|| {
         Error::new(
             Code::FormatChanged,
-            "接続世代が変わりました。形式を再取得してください",
+            "指定された接続世代が無効です。形式を再取得し、返された generation をそのまま指定してください",
         )
     })
 }

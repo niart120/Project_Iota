@@ -159,7 +159,7 @@ struct Timing {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(default,with="Time",transform=no_null_default)]
     offset_us: Option<i64>,
-    /// 予定時刻からの保持時間（マイクロ秒）。ボタン押下や中心以外の方向・スティック・タッチだけを自動解除する。
+    /// 予定時刻からの保持時間（マイクロ秒）。押下するボタン、中心以外の方向キー・スティック、接触中のタッチ（[0, 0] を含む）をまとめて解除する。解除だけの行には指定できない。
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(default,with="i64",transform=no_null_default,range(min=1,max=i64::MAX))]
     hold_us: Option<i64>,

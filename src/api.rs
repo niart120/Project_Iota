@@ -72,7 +72,7 @@ fn http_api() -> OpenApiRouter<App> {
 /// サーバー時計を取得する
 ///
 /// この PC の単調増加時計（QPC）の現在値をマイクロ秒で返す。`start_us`・`at_us`・`sent_us`・`after_us` と同じ時計基準を使い、現実の日時とは関係しない。
-/// 例の `now_us = 4800000` から 200 ms 後に送る場合は `at_us = 5000000` を指定する。過去の予定は即座に送信されるため、通信と受付にかかる余裕を見込む。
+/// 例の `now_us = 4800000` から 200 ms 後に送る場合は `at_us = 5000000` を指定する。すでに予定時刻を過ぎている命令は送信順に従って速やかに送信されるため、通信と受付にかかる時間を見込んで指定する。
 #[utoipa::path(post, path = "/clock", tag = "server", operation_id = "clock",
     request_body(content = ref(schema::<Empty>()), example = json!({})),
     responses((status = 200, description = "現在のサーバー時計（QPC）。", body = ref(schema::<Clock>()),

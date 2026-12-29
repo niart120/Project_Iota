@@ -506,7 +506,7 @@ impl Media {
         if generation.is_some_and(|g| g != actual) {
             return Err(Error::new(
                 crate::Code::FormatChanged,
-                "接続世代が変わりました。形式を再取得してください",
+                "指定された接続世代が現在の世代と一致しません。形式を再取得してください",
             ));
         }
         let mut change = track.changed.subscribe();

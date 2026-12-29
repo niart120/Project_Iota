@@ -1,6 +1,6 @@
 # 入力 API と送信規則
 
-HTTP の `POST /api/v1/input/{操作名}`（本文は JSON、引数なしは `{}`）と、MCP の機器管理ツール（`list_devices`・`connect_device`・`disconnect_device` に `"kind": "input"`）および入力ツール（`dispatch`・`poll`・`cancel`・`cancel_all`・`stop`・`act_and_observe`）の仕様です。要件の背景はリポジトリの `docs/io.md` を参照してください。
+HTTP では `POST /api/v1/input/{操作名}`（本文は JSON、引数なしは `{}`）を使います。MCP では、機器管理ツール（`list_devices`・`connect_device`・`disconnect_device` に `"kind": "input"` を指定）と入力ツール（`dispatch`・`poll`・`cancel`・`cancel_all`・`stop`・`act_and_observe`）を使います。要件の背景はリポジトリの `docs/io.md` を参照してください。
 
 ## 機器の列挙と接続
 
@@ -66,7 +66,7 @@ HTTP の `POST /api/v1/input/{操作名}`（本文は JSON、引数なしは `{}
 
 検査は 2 段階で行い、1 つでも不正があれば列全体を送信前に拒否します。
 
-1. 事前検査（接続状態に非依存）: 構造、値域、重複、時刻方式の整合、命令数上限などを検査します（例: 未接続や満杯時でも `left: [101, 0]` は `invalid_argument`、`pointer: "/commands/0/patch/left/0"`）。
+1. 事前検査（接続状態に非依存）: 構造、値域、重複、時刻方式の整合、命令数上限などを検査します。たとえば未接続や予約満杯時でも `left: [101, 0]` は `invalid_argument`（`pointer: "/commands/0/patch/left/0"`）になります。
 2. 入力スレッド検査: 接続状態、予約枠の空き、接続機器の対応機能、受付基準の時刻加算を確認し、すべて有効な場合だけ一括登録します。
 
 ### 差分（`patch`）と全置換（`replace`）

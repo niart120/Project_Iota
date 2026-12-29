@@ -69,8 +69,8 @@ struct ConnectDevice {
 }
 const COMMANDS: &str = r#"commands の規則:
 - 各行は patch（差分）か replace（全置換）の一方を指定する。例（A を 100 ms 押す）: {"commands":[{"patch":{"press":["A"]},"hold_us":100000}]}。同時押しで保持時間が同じなら 1 つの press にまとめ、保持時間が違う場合は同時刻の別行にする。{"replace":{}} は全解除だが未実行の予約は残る。
-- 時刻・時間は小数点・指数・-0 を使わない整数マイクロ秒。列全体で相対指定（offset_us は前の命令からの待ち時間ではなく開始予定からの経過時間）か絶対指定（at_us は clock と同じ QPC）に統一する。過去の予定は即座に実行する。
-- hold_us の自動解除は予約時刻どおりに実行されるため、保持中に同じ入力を押し直しても予定時刻で解除される。省略時は別命令や stop で上書き・解除されるまで保持する。sent と total は自動解除を含む基本命令数。
+- 時刻・時間は小数点・指数・-0 を使わない整数マイクロ秒。列全体で相対時刻指定か絶対時刻指定のどちらか一方に統一する。相対時刻指定の offset_us は前の命令からの待ち時間ではなく開始予定時刻からの経過時間、絶対時刻指定の at_us は clock と同じ QPC 時刻を使う。すでに予定時刻を過ぎている命令は、送信順に従って速やかに送信する。
+- hold_us を指定すると、その行の予定時刻に hold_us を加えた時刻に自動解除を予約する。押下するボタン、中心以外の方向キー・スティック、接触中のタッチ（[0, 0] を含む）をまとめて解除する。解除だけの行には指定できない。途中で同じ入力を押し直しても先に登録した解除予約は残り、送信が遅れても後続の予定時刻は変わらない。省略時は別命令や stop で上書き・解除されるまで保持する。sent と total は自動解除を含む基本命令数。
 - 対応ボタンとタッチ可否は status の input.capabilities で確認する。未対応の指定は送信前に列全体を拒否する。command_limit_exceeded は自動解除を含めて列を短くし、queue_full は予約の空きを待って予定時刻を見直す。"#;
 
 #[tool_router(vis = "pub(super)")]
@@ -114,7 +114,7 @@ impl Iota {
     }
 
     #[tool(
-        description = format!("短い操作を同期実行し、終了を確認してから最新画像を撮る。途中撮影なしの正常完了かつ最終画像取得成功では画像だけを返し、それ以外は構造化結果（input と captures）も返す。構造化結果がある場合は isError が false でも input.status と input.sent を確認する。途中取消では解除予約も消えるため status で押下状態を確認する。操作終了後の新しい画像は待たないため、画面が変わらなくても同じ操作を繰り返さず、まず observe で確認する。途中撮影は capture_offsets_us に開始予定時刻からの経過時間を重複なく昇順で指定する（自動解除を含む最後の送信予定より前に限る）。入力の取消・失敗時は未着手の途中枠を飛ばし、最終撮影を試みる。各撮影枠の成否と欠落理由は captures で示す。撮影失敗でも操作は継続する。応答が途切れても自動再送しない。長い操作や途中で取り消したい操作には dispatch を使う。\n{COMMANDS}"),
+        description = format!("短い操作を同期実行し、終了を確認してから最新画像を撮る。途中撮影なしの正常完了かつ最終画像取得成功では画像だけを返し、それ以外は構造化結果（input と captures）も返す。構造化結果がある場合は isError が false でも input.status と input.sent を確認する。途中取消では解除予約も消えるため status で押下状態を確認する。操作終了後の新しい画像は待たないため、画面が変わらなくても同じ操作を繰り返さず、まず observe で確認する。途中撮影は capture_offsets_us に開始予定時刻からの経過時間を重複なく昇順で指定する。指定できるのは自動解除を含む最後の送信予定より前に限る。入力の取消・失敗時は未着手の途中枠を飛ばし、最終撮影を試みる。各撮影枠の成否と欠落理由は captures で示す。撮影失敗でも操作は継続する。応答が途切れても自動再送しない。長い操作や途中で取り消したい操作には dispatch を使う。\n{COMMANDS}"),
         input_schema = schema::input::<schema::Act>(),
         annotations(read_only_hint = false, destructive_hint = true, idempotent_hint = false, open_world_hint = true)
     )]
@@ -131,7 +131,7 @@ impl Iota {
         .await
     }
 
-    /// dispatch の request_id で進捗と照会時点の画像を取得する。寸法と時間は小数点・指数・-0 を使わない整数で指定する。wait_us は省略時・0 で待たずに返し、1 以上を指定すると操作の終了または待機時間満了まで待つ。照会が成功しても必ず input.status と input.sent を確認し、pending または running なら同じ request_id で再照会する。completed は全命令の送信完了を示す。failed や cancelled でも送信済みの命令があり得る。画像の枠名 latest は照会時点の最新画像で、操作実行中でも返る。操作完了時点の画像は保持していないため、完了後の照会でも照会時点の最新画像が返る。captures[0].ok が false のときは画像を取得できていないが、入力は再送しない。
+    /// dispatch の request_id を指定し、操作の進捗と応答時点の最新画像を取得する。寸法と時間は小数点・指数・-0 を使わない整数で指定する。wait_us は省略時・0 で待たずに返し、1 以上を指定すると操作の終了または待機時間満了まで待ってから画像を取得する。照会が成功しても必ず input.status と input.sent を確認し、pending または running なら同じ request_id で再照会する。completed は全命令の送信完了を示す。failed や cancelled でも送信済みの命令があり得る。画像の枠名 latest は応答時点の最新画像で、操作実行中でも返る。操作完了時点の画像は保持していないため、完了後の照会でも応答時点の最新画像が返る。captures[0].ok が false のときは画像を取得できていないが、入力は再送しない。
     #[tool(
         input_schema = schema::input::<schema::PollImage>(),
         output_schema = schema_for_output::<output::PollResult>(),

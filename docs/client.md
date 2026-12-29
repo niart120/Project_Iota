@@ -19,20 +19,20 @@ HTTP API と MCP クライアントを実装する際の共通ルール、接続
 
 | 項目 | 内容 |
 |---|---|
-| `instance_id` | サーバー起動ごとに変わる起動 ID。前回から変わっていれば、以前の `request_id`・`generation`・形式情報を破棄する |
-| `input` / `video` / `audio` | 各系統の接続状態。入力には対応機能（`capabilities`）と現在の押下状態（`state`）が、映像・音声には配信形式（`format`）が入る |
-| `limits` | `max_commands` と `max_pending_commands`（自動解除を含む基本命令数の上限）、`history`（非同期完了履歴の保持件数）、`max_wait_us`（照会・観測の待機上限）、`max_captures`（最終画像を含む撮影枠数の上限） |
-| `mcp` | MCP の画像取得で省略した辺に適用する既定上限（`default_max_width`・`default_max_height`） |
-| `recording_errors` | 保存を停止したログ出力先と原因。詳細は [起動設定・終了・ログ](settings.md#記録の保持と障害) を参照 |
+| `instance_id` | サーバー起動ごとに変わる起動 ID です。前回から変わっていれば、以前の `request_id`・`generation`・形式情報を破棄します |
+| `input` / `video` / `audio` | 各系統の接続状態です。入力には対応機能（`capabilities`）と現在の押下状態（`state`）が、映像・音声には配信形式（`format`）が入ります |
+| `limits` | `max_commands` と `max_pending_commands` は自動解除を含む基本命令数の上限、`history` は非同期完了履歴の保持件数、`max_wait_us` は照会・観測の待機上限、`max_captures` は最終画像を含む撮影枠数の上限です |
+| `mcp` | MCP の画像取得で省略した辺に適用する既定上限（`default_max_width`・`default_max_height`）です |
+| `recording_errors` | 保存を停止したログ出力先と原因です。詳細は [起動設定・終了・ログ](settings.md#記録の保持と障害) を参照してください |
 
 ### 接続状態（`status`）ごとの対処
 
 | 状態 | 対処 |
 |---|---|
-| `connected` | そのまま操作・観測・受信できる |
-| `disconnected` | 必要な接続先を選んで `connect` する |
-| `connecting` / `releasing` | 映像・音声の接続処理中または解放中。接続を繰り返さず、少し待って状態を再照会する |
-| `failed` | `error` を記録して原因を確認する。未接続状態での明示 `disconnect` も成功し、異常状態と `error` を解消できる |
+| `connected` | そのまま操作・観測・受信できます |
+| `disconnected` | 必要な接続先を選んで `connect` します |
+| `connecting` / `releasing` | 映像・音声の接続処理中または解放中です。接続を繰り返さず、少し待って状態を再照会します |
+| `failed` | `error` を記録して原因を確認します。未接続状態での明示 `disconnect` も成功し、異常状態と `error` を解消できます |
 
 ### 同じ入力先への再接続
 
@@ -184,7 +184,7 @@ finally:
 
 ### RAW 静止画と映像配信の受信バッファ
 
-1080p60 の映像配信（`GET video/stream`）や原寸 RAW 静止画（`POST video/observe`、`format: "raw"`）で時々受信に時間がかかる場合は、**クライアントの TCP 受信バッファ（`SO_RCVBUF`）を 1 接続あたり 8 MiB（8,388,608 バイト）**に設定して、既定値と比較することを推奨します。設定できない HTTP クライアントでも利用できます。
+1080p60 の映像配信や原寸 RAW 静止画で時々受信に時間がかかる場合は、**クライアントの TCP 受信バッファ（`SO_RCVBUF`）を 1 接続あたり 8 MiB** に設定して既定値と比較することを推奨します。対象は `GET video/stream` と `POST video/observe`（`format: "raw"`）で、8 MiB は 8,388,608 バイトです。設定できない HTTP クライアントでも利用できます。
 
 接続前に設定し、既存の接続プールを使っている場合は対象の接続を作り直します。例えば Rust の [hyper-util 0.1.22](https://docs.rs/hyper-util/0.1.22/hyper_util/client/legacy/connect/struct.HttpConnector.html#method.set_recv_buffer_size) では、クライアントの構築に使う `HttpConnector` に `connector.set_recv_buffer_size(Some(8 * 1024 * 1024))` を指定します。1 回の読み取りで 8 MiB を待つ必要はありません。映像は従来どおり 1 枚分を読み切って処理します。
 
@@ -244,12 +244,12 @@ with urlopen(req) as res:
 |---|---|
 | 機器・入力・上限の確認 | `status({})`。すでに接続済みなら列挙や再接続は不要 |
 | 未接続機器の探索 | `list_devices({"kind": "input"})`（`kind` は `input` / `video` / `audio`）。COM ポートから通信方式は判定不可 |
-| 接続・切断 | `connect_device` に `kind` と各接続引数を渡す（例: `{"kind": "video", "device": "mock"}`）。入力は接続時に全解除フレームを送信する。切替時は先に `disconnect_device({"kind": "video"})` を呼ぶ |
-| 時計の取得 | `clock({})`。QPC の現在値 `now_us`（µs）を取得 |
-| 画面の確認 | `observe({})`。新しい画像を待つなら `observe({"wait_us": 1000000})` |
-| 短い操作と撮影 | `act_and_observe` に `commands` を送る。押下を残さない場合は `hold_us` を指定する。操作終了時の暗黙の全解除はない |
-| 長い操作・個別取消 | `dispatch` で `request_id` を受け、`poll` で確認する。`wait_us` を省略すると即時応答し、画像は照会時点のものが返る |
-| 予約取消・全停止 | `cancel`（指定 ID のみ）と `cancel_all`（全予約）は押下を維持する。`stop` は全クライアントの全予約取消と全解除を同時に実行し、`cancelled: 0` でも接続済みなら全解除する |
+| 接続・切断 | `connect_device` に `kind` と各接続引数を渡します（例: `{"kind": "video", "device": "mock"}`）。入力は接続時に全解除フレームを送信します。切替時は先に `disconnect_device({"kind": "video"})` を呼びます |
+| 時計の取得 | `clock({})`。QPC の現在値 `now_us`（µs）を取得します |
+| 画面の確認 | `observe({})`。新しい画像を待つなら `observe({"wait_us": 1000000})` を使います |
+| 短い操作と撮影 | `act_and_observe` に `commands` を送ります。押下を残さない場合は `hold_us` を指定します。操作終了時の暗黙の全解除はありません |
+| 長い操作・個別取消 | `dispatch` で `request_id` を受け、`poll` で確認します。`wait_us` を省略すると即時応答し、画像は応答時点のものが返ります |
+| 予約取消・全停止 | `cancel`（指定 ID のみ）と `cancel_all`（全予約）は押下を維持します。`stop` は全クライアントの全予約取消と全解除を同時に実行し、`cancelled: 0` でも接続済みなら全解除します |
 
 A を 200 ms 押して離し、開始時・100 ms 後・終了時の 3 枠を撮影する例です。[操作列の仕様](input.md) は HTTP と共通です。
 
@@ -283,25 +283,25 @@ A を 200 ms 押して離し、開始時・100 ms 後・終了時の 3 枠を撮
 | `dispatch`、`cancel_all`、`stop` | 対応する HTTP 応答から `instance_id` を除いた項目 | あり |
 | `list_devices`、`connect_device`、`disconnect_device` | 対応する HTTP 応答の最上位に `kind` を追加 | あり |
 | `cancel` | `request_id`、`status`、`total`、`sent`、`reason` | あり |
-| `poll` | `input`（上記進捗）、`captures`（照会時の 1 枠）、異常・欠落時は `notice` | あり |
+| `poll` | `input`（上記進捗）、`captures`（応答時点の 1 枠）、異常・欠落時は `notice` | あり |
 | `observe`、`act_and_observe` | `observe` はなし。`act_and_observe` は途中撮影・画像欠落・取消・入力失敗時のみ詳細を返す | なし |
 
 - 映像・音声の切断成功はどちらも `format: null` になるため、`kind` で区別します（例: `{"kind": "video", "status": "disconnected", "device": null, "error": null, "format": null}`）。`status` の `video`・`audio` には `kind` は付きません。
-- 出力を厳密に検証する場合は JSON Schema Draft 2020-12 対応の検証器を使ってください。一部のクライアント SDK 既定検証器では `uint` などの形式や、`prefixItems` によるタッチ座標（X: `0`～`319`、Y: `0`～`239`）の軸別上限を検査しないことがあります。入力時はサーバー側で必ず検査します。
+- 出力を厳密に検証する場合は JSON Schema Draft 2020-12 対応の検証器を使ってください。`@modelcontextprotocol/sdk` 1.32.3 の既定検証器では、`uint` などの形式と、`prefixItems` によるタッチ座標（X は `0`～`319`、Y は `0`～`239`）の軸別上限を検査できません。入力時はサーバー側で必ず検査します。
 - 応答を読むときは、まず JSON-RPC の `error` とツール結果の `isError` を確認します。引数拒否や単独観測失敗は `isError: true` で、先頭テキストに `Problem` の JSON だけが入り、成功用の `structuredContent` はありません。
 
 ### 入力結果と撮影結果の判定
 
-`observe` と、途中撮影なしで正常完了した `act_and_observe` は `content` に PNG のみを返します。`act_and_observe` は入力終了を確認して途中枠を確保してから、保持中の最新画像を最終枠に使います。途中画像の変換完了は待たず、入力送信前の画像になることもあります。画面が変わらなくてもすぐ再入力せず、まず `observe` で確認してください。
+`observe` は取得に成功すると、`content` に PNG だけを返します。`act_and_observe` も、途中撮影を指定せず、入力が正常に完了し、最終画像を取得できた場合は PNG だけを返します。`act_and_observe` は入力終了を確認して途中枠を確保してから、保持中の最新画像を最終枠に使います。途中画像の変換完了は待たず、入力送信前の画像になることもあります。画面が変わらなくてもすぐ再入力せず、まず `observe` で確認してください。
 
 #### 成否の判定ルール
 
 | 状況 | `isError` | 確認内容 |
 |---|---|---|
-| 撮影のみ失敗（入力は正常完了・継続中） | `false` | 入力と後続撮影は継続する。`captures[].error` と `notice` を確認し、入力は再送しない |
-| 同期入力が `cancelled` | `false` | `input.status`・`input.sent`・`input.total`・`notice` を確認する。解除予約も消えるため `status` で押下状態を確認する |
-| 受理後の同期入力が `failed` | `true` | `input` と `captures` の詳細結果が返る。送信済み件数（`sent`）と機器状態を確認し、自動再送しない |
-| `poll` の照会成功（対象入力が `failed` でも） | `false` | 必ず `input.status` と `input.sent` を確認する。`pending` / `running` なら同じ `request_id` で再照会する |
+| 撮影のみ失敗（入力は正常完了・継続中） | `false` | 入力と後続撮影は継続します。`captures[].error` と `notice` を確認し、入力は再送しないでください |
+| 同期入力が `cancelled` | `false` | `input.status`・`input.sent`・`input.total`・`notice` を確認します。解除予約も消えるため `status` で押下状態を確認してください |
+| 受理後の同期入力が `failed` | `true` | `input` と `captures` の詳細結果が返ります。送信済み件数（`sent`）と機器状態を確認し、自動再送しないでください |
+| `poll` の照会成功（対象入力が `failed` でも） | `false` | 必ず `input.status` と `input.sent` を確認します。`pending` / `running` なら同じ `request_id` で再照会してください |
 
 #### 詳細結果と `_meta`
 
@@ -351,16 +351,16 @@ HTTP の失敗応答はすべて `application/problem+json` の共通型 `Proble
 |---|---|---|
 | 受付前の拒否（HTTP 4xx/5xx、MCP 引数拒否など） | 操作列は 1 件も実行されていない | `command_limit_exceeded` 等は引数を修正。`queue_full` は空きを待てるが、過去になった予定時刻は即時実行されるため再送前に時刻を見直す |
 | 受付後の結果（HTTP 200 でも `failed` / `cancelled` あり） | 一部の命令が送信済みの場合がある | [入力結果](input.md#予約照会取消停止)の `status`・`sent`・`total` と機器の押下状態を確認する。未知の `reason.code` でもこれらで判断する |
-| 応答なし・受理不明 | 受信途中の切断は未実行だが、受理後の切断と区別できない | 自動再送しない。非同期 ID があれば `poll`、なければ `status` で確認する。`stop` は全クライアントに影響するため必要なときだけ使う |
+| 応答なし・受理不明 | 受信途中の切断は未実行だが、受理後の切断と区別できない | 自動再送しないでください。非同期の要求 ID があれば `poll`、なければ `status` で確認します。`stop` は全クライアントに影響するため必要なときだけ使います |
 
 ### エラーコード一覧
 
 | HTTP | `code` | 対処 |
 |---:|---|---|
-| 400 | `invalid_argument` | 型、ボタン名、時刻指定、値の組み合わせを修正（本文の受信失敗でも応答可能ならこのコード） |
-| 400 | `command_limit_exceeded` | 自動解除を含む展開後命令数を `max_commands` と `max_pending_commands` の両方に収める |
-| 403 | `forbidden`、`mock_disabled` | 前者は `Host` / `Origin`、後者は対象系統の起動設定を確認 |
-| 404 | `route_not_found`、`request_not_found` | 前者は API パス、後者は非同期 ID・再起動の有無・`history` 件数を確認 |
+| 400 | `invalid_argument` | 型、ボタン名、時刻指定、値の組み合わせを修正します（本文の受信失敗でも応答可能ならこのコードになります） |
+| 400 | `command_limit_exceeded` | 自動解除を含む展開後命令数を `max_commands` と `max_pending_commands` の両方に収めます |
+| 403 | `forbidden`、`mock_disabled` | 前者は `Host` / `Origin`、後者は対象系統の起動設定を確認します |
+| 404 | `route_not_found`、`request_not_found` | 前者は API パス、後者は非同期の要求 ID・再起動の有無・`history` 件数を確認します |
 | 405、413、415 | `method_not_allowed`、`payload_too_large`、`unsupported_media_type` | 順に HTTP メソッド、本文サイズ（最大 4 MiB）、`Content-Type` を確認 |
 | 409 | `unsupported_input` | 接続機器が未対応の入力。`status` の `input.capabilities` を確認 |
 | 409 | `instance_mismatch` | 指定した起動 ID と異なるため今回の要求を拒否。古い操作の後始末を打ち切り、自動再送せず `status` で接続先と押下状態を確認 |
@@ -374,7 +374,7 @@ HTTP の失敗応答はすべて `application/problem+json` の共通型 `Proble
 
 #### MCP のエラー判定と固有コード
 
-MCP の通信エラーは HTTP ステータスを確認します（例: `Accept` 不足で `406`、本文は JSON とは限りません）。未知のツール名などは JSON-RPC の `error` で返ります。IOTA の引数検証・操作失敗は `isError: true` で先頭テキストに `Problem` の JSON が入ります（この `status` は HTTP 分類に対応し、MCP の HTTP ステータスとは独立）。
+MCP の通信エラーは HTTP ステータスを確認します。たとえば `Accept` 不足では `406` が返り、本文は JSON とは限りません。未知のツール名などは JSON-RPC の `error` で返ります。IOTA の引数検証・操作失敗は `isError: true` で先頭テキストに `Problem` の JSON が入ります。この `Problem.status` は HTTP ステータス分類に対応しており、MCP 通信自体の HTTP ステータスとは独立しています。
 
 | HTTP 分類 | MCP 固有の `code` | 意味 |
 |---:|---|---|
@@ -396,8 +396,8 @@ HTTP API と MCP ツールは仕様の**安定化期間**にあります。**接
 ### 要求と応答の扱い
 
 - 要求では未知の項目と明示的な `null` を送らないでください。
-- 応答（成功結果、エラー、MCP の `structuredContent`・`_meta`）では未知の項目を読み飛ばします。`Problem.code` と `Reason.code` は空でない文字列として新しい値を受け入れられるようにします（入力の実行状態 `InputProgress` は既知の列挙値のみ）。
-- 再接続に使う `InputTarget` と `replace` に渡せる `State` は例外として補足項目を追加しません（外側の接続情報ごと `replace` に渡さないこと）。
+- 応答（成功結果、エラー、MCP の `structuredContent`・`_meta`）では未知の項目を読み飛ばします。`Problem.code` と `Reason.code` は空でない文字列として新しい値を受け入れられるようにします。ただし、入力の実行状態 `InputProgress` は既知の列挙値のみとします。
+- 再接続に使う `InputTarget` と `replace` に渡せる `State` は例外として補足項目を追加しません。外側の接続情報ごと `replace` に渡さないでください。
 
 ### 変更の分類と版番号
 
