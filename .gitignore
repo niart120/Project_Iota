@@ -7,3 +7,5 @@ __pycache__/
 /iota.toml
 /profiles/
 /scripts/docs/node_modules/
+/scripts/install-iota.ps1
+/scripts/update-iota.ps1
