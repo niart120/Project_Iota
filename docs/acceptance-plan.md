@@ -45,7 +45,9 @@ CI と梱包ジョブはそれぞれ独立して Cargo の依存関係とその�
 
 ```powershell
 cargo xtask package target/candidate
-cargo xtask verify target/candidate/iota-v1.1.0-windows-x64.zip
+$version = ((cargo metadata --locked --no-deps --format-version 1 | ConvertFrom-Json).packages | Where-Object name -eq 'iota-gameio').version
+$zip = "target/candidate/iota-v$version-windows-x64.zip"
+cargo xtask verify $zip
 ```
 
 `verify` は ZIP と同じ場所にある `.zip.sha256`、製品の版番号、同梱物の過不足・重複、CRC、ライセンス表示ファイルが空でないことを確認する。新しい一時ディレクトリに展開し、ZIP と EXE の SHA-256 を表示する。設定なし、同梱設定例、模擬機器の順に起動し、それぞれ Ctrl+Break で正常終了させる。設定例に機器指定があれば、その設定で起動する前に中止する。
@@ -168,7 +170,8 @@ python -B -X utf8 scripts/capture_check.py $exe target/receive-3ds --video $ponk
 配布候補の ZIP と隣の `.zip.sha256` を用意し、PowerShell 7 でリポジトリ直下から実行する。`cargo soak <ZIP> <新規出力先> <秒数>` は測定側も release ビルドする。秒数は正の整数。ZIP の照合、展開、EXE の版確認は `verify` と共通で、機器はすべて模擬。実機試験やビルドなど、負荷に影響する作業を並行しない。
 
 ```powershell
-$zip = 'target/candidate/iota-v1.1.0-windows-x64.zip'
+$version = ((cargo metadata --locked --no-deps --format-version 1 | ConvertFrom-Json).packages | Where-Object name -eq 'iota-gameio').version
+$zip = "target/candidate/iota-v$version-windows-x64.zip"
 cargo soak $zip target/preflight 150
 ```
 
