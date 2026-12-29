@@ -23,7 +23,9 @@
 
 ### 比較対象と共通検査
 
-前回の配布版（初回配布なら完成判定した候補）からの累積差分を確認する。過去の結果を引き継ぐ項目は、その項目を実際に検証した版までさかのぼる。依存ライブラリ、ビルド条件、設定の既定値、共通処理の呼び出し元も調べ、挙動への影響を説明できない箇所は追加試験に含める。
+完成後の変更に応じた追加試験は開発・PR 段階で実施し、実施した検査の実績と未検証範囲を PR に残す。
+
+リリース前には、前回の公開タグ（初回配布なら完成判定した候補）からの累積差分を確認する。過去の結果を引き継ぐ項目は、その項目を実際に検証した版までさかのぼる。複数変更の統合影響（依存ライブラリ、ビルド条件、設定の既定値、共通処理の呼び出し元を含む）と、配布固有の懸念（同梱物、依存ライセンスや MPL ソース取得先の表示など）および利用者への告知事項を確認する。不足している検証や未解消の懸念は公開起動前に解消し、必要であればローカル梱包で展開版の検査や追加試験を確認する。
 
 - **全候補**　ZIP と EXE の SHA-256 を記録し、ZIP の CRC、同梱物、依存物の表示を確認する。変更したリンクや例を確認し、API 定義や設定例の変更は実装とも照合する。EXE と実行条件が同じで文書修正や再梱包だけなら、変更箇所と梱包の確認でよい。
 - **実行コードや実行条件が変わる候補**　[書式・静的解析・Rust テスト](../README.md#サーバー開発)を通し、今回作成した ZIP を新規に展開する。展開版の版番号を確認し、設定なし・同梱の設定例でそれぞれ未接続のまま起動して正常終了できることを確かめる。
@@ -33,11 +35,36 @@
 
 ### 配布 ZIP の共通検査
 
-GitHub Actions では [Release candidate](../.github/workflows/release.yml) を `gh workflow run release.yml --ref main` で手動実行する。起動時点の `main` に対し、PR と同じ CI、梱包、展開後の検査を順に行う。成功時は実行概要に版番号、コミット、ビルド環境、ZIP 名と SHA-256、検査結果を記録する。EXE の SHA-256 はログで確認できる。既定では ZIP とチェックサムを保存しない。
+GitHub Actions では [release.yml](../.github/workflows/release.yml) を `main` に対して `workflow_dispatch` で起動する。手動で Draft Release を作成する運用は行わない。
 
-Draft Release を作成する場合だけ `-f create_draft=true` を付ける。製品の `Cargo.toml` の版番号に `v` を付け、検査したコミットを対象に、生成したリリースノートと検査済みの ZIP・チェックサムを下書きに保存する。タグ作成と正式公開は行わない。追加試験には下書きに添付した ZIP を使う。
+- **既定（検査のみ）**: `publish` を指定しない場合、起動時点の `main` に対し、PR と同じ CI、梱包、`verify` による展開後の検査を順に行う。タグ作成・公開・配布物の保存は行わない。成功時は実行概要に版番号、コミット、ビルド環境、ZIP 名と SHA-256、検査結果を記録する。EXE の SHA-256 はログで確認できる。
+- **正式公開**: 公開依頼を受け、リリース前の確認と不足分の解消を終えて正式公開を判断した後にのみ実行する。`publish=true` に加え、`expected_sha` に確認済みの版更新コミットの完全 SHA の指定を必須とする。任意の `notice` を指定すると、自動生成されるリリースノートの冒頭に掲載される。
+  - CI、梱包、`verify` に続けて `gh release create` で正式公開（タグ作成と ZIP・`.zip.sha256` の添付）を行う。タグの対象コミットと添付 2 点の SHA-256 を照合した後、[docs.yml](../.github/workflows/docs.yml) を公開タグで明示起動し GitHub Pages を更新する。
 
-同名のタグ、公開版、下書きがあれば処理を停止する。添付や照合に失敗した場合も、残った下書きの対象コミットと添付物を確認する。再実行で既存の下書きや添付物を削除・上書きすることはない。
+検査のみを実行する例。
+
+```powershell
+gh workflow run release.yml --ref main
+```
+
+確認済みの版更新コミットをチェックアウトした状態で正式公開を実行する例。告知文は事前に変数 `$notice` に用意し、不要なときは空文字（`''`）を設定する。`gh workflow run --json` には `publish` を文字列の `'true'` として渡す。
+
+```powershell
+@{
+    publish      = 'true'
+    expected_sha = (git rev-parse HEAD)
+    notice       = $notice
+} | ConvertTo-Json -Compress | gh workflow run release.yml --ref main --json
+```
+
+同名の既存タグ、公開済み Release、残存する Draft Release がある場合は、上書き・削除せず処理を停止する。公開・照合・Pages 更新の途中で失敗した場合も、残ったタグ、Release、添付物、Pages の状態を確認し、再実行で既存物を削除・上書きしない。
+
+正式公開とタグ・添付 2 点の照合まで成功し、Pages 更新だけが失敗した場合は、最新の正式公開タグに対してのみ次のように `docs.yml` を再実行する。
+
+```powershell
+$tag = gh api repos/niart120/Project_Iota/releases/latest --jq .tag_name
+gh workflow run docs.yml --ref $tag
+```
 
 CI と梱包ジョブはそれぞれ独立して Cargo の依存関係とそのビルド結果をキャッシュする。IOTA と `xtask` のビルド結果、配布 ZIP はキャッシュに含めない。
 
@@ -45,7 +72,9 @@ CI と梱包ジョブはそれぞれ独立して Cargo の依存関係とその�
 
 ```powershell
 cargo xtask package target/candidate
-cargo xtask verify target/candidate/iota-v1.1.0-windows-x64.zip
+$version = ((cargo metadata --locked --no-deps --format-version 1 | ConvertFrom-Json).packages | Where-Object name -eq 'iota-gameio').version
+$zip = "target/candidate/iota-v$version-windows-x64.zip"
+cargo xtask verify $zip
 ```
 
 `verify` は ZIP と同じ場所にある `.zip.sha256`、製品の版番号、同梱物の過不足・重複、CRC、ライセンス表示ファイルが空でないことを確認する。新しい一時ディレクトリに展開し、ZIP と EXE の SHA-256 を表示する。設定なし、同梱設定例、模擬機器の順に起動し、それぞれ Ctrl+Break で正常終了させる。設定例に機器指定があれば、その設定で起動する前に中止する。
@@ -71,6 +100,8 @@ cargo xtask verify target/candidate/iota-v1.1.0-windows-x64.zip
 旧 Python 版の測定・集計、HTML 生成、個別の実装比較用スクリプトとそのテストは Git タグ `v1.0.0` から参照できる。
 
 ### 変更に応じた追加試験
+
+完成後の変更に応じた追加試験は開発・PR 段階で実施し、実績と未検証範囲を PR に残す。リリース前の累積確認で不足が見つかった項目は公開起動前に解消する。
 
 該当する行を組み合わせる。依存更新も、そのライブラリが担う機能で選ぶ。共通処理の変更は影響する全経路を対象にする。実機試験と模擬負荷試験は別々に実施する。
 
@@ -109,9 +140,11 @@ uv run --no-project --with openapi-spec-validator --with mcp==2.4.1 python -B -X
 
 ### 配布判定と記録
 
-版・コミット、ZIP と EXE の SHA-256、実施した検査と結果、判断者と配布可否を簡潔に残す。過去の実績を引き継ぐ場合は対象版と理由、既知の問題があれば影響を記す。性能評価や障害調査で再分析する生標本は、集計結果と対応付けて保管する。
+開発・PR 段階では、変更に応じた追加試験の実績と未検証範囲を PR に残す。リリース前の判断では、前回タグからの累積差分、版・コミット、実施した検査と結果、統合影響、配布固有の懸念と告知、判断者と公開可否を簡潔に残す。過去の実績を引き継ぐ場合は対象版と理由、既知の問題があれば影響を記す。性能評価や障害調査で再分析する生標本は、集計結果と対応付けて保管する。
 
-影響がなく省略した試験を今回の合格件数に含めない。必要な検査が未実施・中断・要確認なら配布判定を保留し、要求違反があれば修正後に該当範囲を再検証する。自動検査の成功だけで配布可としない。
+影響がなく省略した試験を今回の合格件数に含めない。必要な検査が未実施・中断・要確認なら配布判定を保留し、要求違反があれば修正後に該当範囲を再検証する。自動検査の成功だけで公開可としない。
+
+公開依頼に基づく正式公開の実行後も、ワークフローの実行概要・ログ、作成されたタグと Release、ZIP と `.zip.sha256` および EXE の SHA-256、リリースノート（`notice` を含む）、GitHub Pages の更新結果を確認する。
 
 ## 代表実機の設計
 
@@ -168,7 +201,8 @@ python -B -X utf8 scripts/capture_check.py $exe target/receive-3ds --video $ponk
 配布候補の ZIP と隣の `.zip.sha256` を用意し、PowerShell 7 でリポジトリ直下から実行する。`cargo soak <ZIP> <新規出力先> <秒数>` は測定側も release ビルドする。秒数は正の整数。ZIP の照合、展開、EXE の版確認は `verify` と共通で、機器はすべて模擬。実機試験やビルドなど、負荷に影響する作業を並行しない。
 
 ```powershell
-$zip = 'target/candidate/iota-v1.1.0-windows-x64.zip'
+$version = ((cargo metadata --locked --no-deps --format-version 1 | ConvertFrom-Json).packages | Where-Object name -eq 'iota-gameio').version
+$zip = "target/candidate/iota-v$version-windows-x64.zip"
 cargo soak $zip target/preflight 150
 ```
 
