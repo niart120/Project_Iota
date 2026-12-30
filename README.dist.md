@@ -4,7 +4,38 @@ Windows 11 x64 と Linux x86_64・Arm64 向けのゲーム I/O プロキシで�
 
 ## Linux での起動
 
-glibc 2.35 以上と `libasound.so.2` を備えた環境で、配布物と同じ名前の `.sha256` を同じディレクトリに置きます。対象の tar.gz が 1 つだけある状態で `sha256sum -c *.tar.gz.sha256` を実行し、照合後に `mkdir iota-linux && tar -xzf *.tar.gz -C iota-linux` で展開します。`cd iota-linux && ./iota` で起動し、Ctrl+C で停止します。実機 I/O は Experimental です。
+### 環境と配布物
+
+`uname -m` が `x86_64` なら `linux-x64.tar.gz`、`aarch64` なら `linux-arm64.tar.gz` で終わるファイルを選びます。64 ビットの Raspberry Pi OS は Arm64 です。`getconf GNU_LIBC_VERSION` で glibc 2.35 以上を確認してください。32 ビット環境と musl は対象外です。
+
+起動には `libasound.so.2` が必要です。Ubuntu 22.04・Debian 12 は `sudo apt install libasound2`、Ubuntu 24.04 は `sudo apt install libasound2t64` で導入できます。配布物と対応する `.sha256` を新しいディレクトリに置き、次の手順で照合・展開します。
+
+```sh
+sha256sum -c *.tar.gz.sha256 &&
+mkdir iota-linux &&
+tar -xzf *.tar.gz -C iota-linux &&
+cd iota-linux &&
+./iota --version
+```
+
+### 模擬機器での確認
+
+展開先で起動します。設定なしの `./iota` は全機器が未接続です。次の例は模擬機器だけを指定します。
+
+```sh
+printf '%s\n' 'input="mock"' 'video="mock"' 'audio="mock"' > mock.toml
+./iota --config mock.toml
+```
+
+同じ Linux 環境の別端末で `curl -fsS -H 'Content-Type: application/json' -d '{}' http://127.0.0.1:10740/api/v1/status` を実行し、`os` が `linux`、各系統の `status` が `connected` であることを確認します。MCP は `http://127.0.0.1:10740/mcp` です。サーバーは Ctrl+C または SIGTERM で停止します。WSL2 での模擬検査に USB 転送は不要です。Windows と Linux の時計は直接比較しないでください。
+
+### 実機の接続（Experimental）
+
+- Switch では [USB シリアル](docs/input.md)、[V4L2 と ALSA](docs/media.md) を個別に指定します。例は `input = "ch552:/dev/ttyACM0"`、`video = "v4l2:/dev/video0"`、`audio = "alsa:hw:2,0"` です。番号は環境ごとに異なります。入力は接続時にも全解除を送るため、通信方式と対象を確認してから指定してください。
+- `id` と `ls -l /dev/ttyACM0 /dev/video0 /dev/snd/` などで対象の所有グループとアクセス権を確認します。必要な機器への権限は OS の設定で付与します。例は `dialout`、`video`、`audio` です。録音機器を占有しているアプリは終了してください。
+- 3DS の映像・音声には [Ponkan 用 D3XX](docs/media.md#事前準備未同梱) と USB 機器のアクセス権が必要です。1 プロセスで使用できる Ponkan は 1 台です。
+
+Linux 直結の実機での連続取得、入力タイミング、抜線後の復旧は未検証です。WSL2・QEMU の試験対象は模擬機器とサーバー動作です。
 
 ## Windows の動作環境
 
@@ -15,11 +46,13 @@ glibc 2.35 以上と `libasound.so.2` を備えた環境で、配布物と同じ
 | OS 機能 | Media Foundation。Windows 11 に標準搭載されていますが、N エディションでは Media Feature Pack が必要です |
 | Ponkan 使用時のみ | D3XX x64 ドライバー（1.3.0.10 以降）と対応する x64 版 `FTD3XX.dll`（未同梱） |
 
-## クイックスタート
+## Windows のクイックスタート
 
 模擬機器（`mock`）を使い、実機なしで起動から停止まで確認する手順です。
 
 ### 1. フォルダの展開
+
+Windows 用 ZIP と対応する `.zip.sha256` だけを新しいフォルダに置きます。PowerShell の `(Get-FileHash *.zip -Algorithm SHA256).Hash` と `Get-Content *.zip.sha256` の先頭の値が大文字・小文字を除いて一致することを確認します。
 
 `Program Files` のような読み取り専用フォルダを避け、書き込み可能なフォルダ（例: `C:\iota`）に配布 ZIP を展開します。既定のログ出力先 `logs\` に加え、この手順では `mock.toml` と `frame.png` を作成します。
 
@@ -107,11 +140,11 @@ HTTP API と MCP ツールは[安定化期間](docs/client.md#互換性とバー
 
 ## 同梱物とドキュメント
 
-### ZIP 内のファイル構成
+### 配布物のファイル構成
 
 | パス | 内容 |
 |---|---|
-| `iota.exe` | IOTA サーバー本体（Windows 11 x64） |
+| `iota.exe` または `iota` | IOTA サーバー本体（Windows または Linux） |
 | `README.md` | 本ガイド |
 | [LICENSE](LICENSE) | IOTA 本体のライセンス（MIT License） |
 | [iota.example.toml](iota.example.toml) | 全既定値とコメント付きの設定例 |

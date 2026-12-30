@@ -9,8 +9,8 @@ IOTA はゲーム機に接続した機器を所有し、外部プログラムか
 | 系統 | 対応対象 | 対象外 |
 |---|---|---|
 | 映像 | 汎用カメラ、キャプチャーデバイス、Ponkan（New Nintendo 3DS XL） | ウィンドウ、デスクトップのキャプチャー |
-| 音声 | WASAPI の録音デバイス、Ponkan などの機器固有 API | DirectShow 専用の音声ソース、システム音声のループバック |
-| 入力 | シリアル接続の CH552、PokeCon、3DS S2/T3 New Firmware | Bluetooth 入力 |
+| 音声 | Windows の WASAPI、Linux の ALSA 録音機器、Ponkan などの機器固有 API | DirectShow 専用の音声ソース、システム音声のループバック |
+| 入力 | シリアル接続（Linux は USB のみ）の CH552、PokeCon、3DS S2/T3 New Firmware | Bluetooth 入力 |
 
 対応機器に応じてボタン、方向キー、スティック、タッチを扱います。
 
@@ -146,4 +146,4 @@ HTTP と MCP の入力操作では、[起動 ID を指定した入力](input.md#
 
 ## 詳細仕様・設計の参照先
 
-機器ごとのボタン名・座標系・値域、複合指定の検証規則と送信時刻の計測位置は [入力 API と送信規則](input.md) および [OpenAPI 3.1 定義](openapi.json) を、QPC 時刻の丸め方は [クライアント開発ガイド](client.md) と [アーキテクチャ](architecture.md) を参照してください。予約キューの内部構造や入力スレッド・機器解放の設計も [アーキテクチャ](architecture.md) に記載しています。
+機器ごとのボタン名・座標系・値域、複合指定の検証規則と送信時刻の計測位置は [入力 API と送信規則](input.md) および [OpenAPI 3.1 定義](openapi.json) を、サーバー時計の扱いは [クライアント開発ガイド](client.md) と [アーキテクチャ](architecture.md) を参照してください。予約キューの内部構造や入力スレッド・機器解放の設計も [アーキテクチャ](architecture.md) に記載しています。

@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       publish:
-        description: Publish the verified ZIP and checksum as a stable release
+        description: Publish the three verified archives and checksums as a stable release
         type: boolean
         default: false
       expected_sha:
@@ -26,78 +26,113 @@ jobs:
     if: github.ref == 'refs/heads/main'
     uses: ./.github/workflows/ci.yml
 
-  candidate:
+  product:
     needs: checks
+    runs-on: windows-2025
     outputs:
       tag: ${{ steps.product.outputs.tag }}
-    permissions:
-      contents: write
-    runs-on: windows-2025
-    timeout-minutes: 30
-    env:
-      RUSTUP_TOOLCHAIN: stable
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Rust stable
-        run: rustup toolchain install stable --profile minimal --no-self-update
       - name: Identify candidate
         id: product
         run: |
           $metadata = cargo metadata --locked --no-deps --format-version 1 | ConvertFrom-Json
           $product = @($metadata.packages | Where-Object name -eq 'iota-gameio')
           if ($product.Count -ne 1) { throw 'Expected one iota-gameio package' }
-          "IOTA_TAG=v$($product[0].version)" >> $env:GITHUB_ENV
           "tag=v$($product[0].version)" >> $env:GITHUB_OUTPUT
       - name: Check release availability
         if: inputs.publish
         env:
           GH_TOKEN: ${{ github.token }}
           EXPECTED_SHA: ${{ inputs.expected_sha }}
+          IOTA_TAG: ${{ steps.product.outputs.tag }}
         run: ./.github/scripts/release.ps1 -Tag $env:IOTA_TAG
+
+  candidate:
+    needs: product
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-2025, file: windows-x64.zip }
+          - { os: ubuntu-22.04, file: linux-x64.tar.gz }
+          - { os: ubuntu-22.04-arm, file: linux-arm64.tar.gz }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      RUSTUP_TOOLCHAIN: stable
+      FILE: iota-${{ needs.product.outputs.tag }}-${{ matrix.file }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: ALSA development files
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev pkg-config
+      - name: Rust stable
+        run: rustup toolchain install stable --profile minimal --no-self-update
       - name: Rust cache
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           cache-bin: false
       - name: Package
         run: cargo xtask package
-      - name: Verify
+      - name: Verify and summarize candidate
+        shell: bash
         run: |
-          $archives = @(Get-ChildItem -LiteralPath dist -File -Filter '*.zip')
-          if ($archives.Count -ne 1) { throw 'Expected exactly one ZIP in dist' }
-          $zip = $archives[0].FullName
-          "IOTA_ZIP=$zip" >> $env:GITHUB_ENV
-          cargo xtask verify $zip
-      - name: Summarize candidate
-        run: |
-          $checksum = (Get-Content -LiteralPath "$env:IOTA_ZIP.sha256" -Raw).Trim()
-          $summary = @(
-            "### IOTA $env:IOTA_TAG"
-            ""
-            "- Commit: $env:GITHUB_SHA"
-            "- Target: x86_64-pc-windows-msvc"
-            "- Runner: $env:ImageOS ($env:ImageVersion)"
-            "- Rust: $(rustc --version)"
-            "- cargo xtask verify: passed"
-            ""
-            "SHA-256"
-            ""
-            "    $checksum"
-          )
-          $summary
-          $summary >> $env:GITHUB_STEP_SUMMARY
-      - name: Publish and verify release
+          cargo xtask verify "dist/$FILE"
+          {
+            echo "### $FILE"
+            echo
+            echo "- Commit: $GITHUB_SHA"
+            echo "- Runner: $ImageOS ($ImageVersion)"
+            echo "- Rust: $(rustc --version)"
+            echo "- cargo xtask verify: passed"
+            echo
+            echo "SHA-256"
+            echo
+            echo "    $(cat "dist/$FILE.sha256")"
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Transfer verified files for publication
         if: inputs.publish
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: candidate-${{ matrix.file }}
+          path: |
+            dist/${{ env.FILE }}
+            dist/${{ env.FILE }}.sha256
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+
+  publish:
+    needs: [product, candidate]
+    if: inputs.publish
+    permissions:
+      contents: write
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: candidate-*
+          merge-multiple: true
+          path: dist
+      - name: Publish and verify release
         env:
           GH_TOKEN: ${{ github.token }}
           EXPECTED_SHA: ${{ inputs.expected_sha }}
           RELEASE_NOTICE: ${{ inputs.notice }}
+          IOTA_TAG: ${{ needs.product.outputs.tag }}
         run: ./.github/scripts/release.ps1 -Tag $env:IOTA_TAG -Publish
 
   reference:
     # GITHUB_TOKEN で公開した release は docs.yml の published を発火しない。
-    needs: candidate
+    needs: [product, publish]
     if: inputs.publish
     runs-on: ubuntu-latest
     permissions:
@@ -106,5 +141,5 @@ jobs:
       - name: Start HTTP API reference update for the published tag
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ needs.candidate.outputs.tag }}
+          TAG: ${{ needs.product.outputs.tag }}
         run: gh workflow run docs.yml --repo "$GITHUB_REPOSITORY" --ref "$TAG"
