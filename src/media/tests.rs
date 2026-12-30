@@ -487,18 +487,56 @@ fn share_only_a_live_ponkan_with_the_same_identifier() {
 
 #[test]
 fn unrelated_devices_can_start_independently() {
-    for (first, other) in [(PONKAN, "ponkan:index:8"), ("mock", "mock")] {
+    for (first, other) in [(PONKAN, "mock"), ("mock", PONKAN), ("mock", "mock")] {
         let mut slots = Slots::default();
         let (v, _worker) = slots
             .reserve(Kind::Video, first, 500_000, Default::default())
             .unwrap();
-        if first == PONKAN {
-            v.track.close(None);
-        }
         let (a, worker) = slots
             .reserve(Kind::Audio, other, 500_000, Default::default())
             .unwrap();
         assert!(worker.is_some() && !Arc::ptr_eq(&a.source, &v.source));
+    }
+}
+
+#[test]
+fn ponkan_list_uses_reservation_until_physical_release() {
+    let (media, writer) = test_media();
+    let (video, worker) = reserve(&media, Kind::Video, PONKAN);
+    let list = || ponkan::candidates(&media.slots, &media.ponkan_scan, || Err("probe".into()));
+    assert_eq!(list().unwrap()[0].device, PONKAN);
+    let (audio, _) = reserve(&media, Kind::Audio, PONKAN);
+    video.track.close(None);
+    assert_eq!(list().unwrap()[0].device, PONKAN);
+    audio.track.close(None);
+    assert!(list().unwrap().is_empty());
+    worker.unwrap().finish(&media, Ok(()));
+    assert_eq!(list().unwrap_err(), "probe");
+    drop(media);
+    writer.join().unwrap();
+}
+
+#[test]
+fn second_ponkan_waits_for_last_track_and_physical_release() {
+    for first in [Kind::Video, Kind::Audio] {
+        let (media, writer) = test_media();
+        let (v, worker) = reserve(&media, first, PONKAN);
+        let other = "ponkan:index:8";
+        let attempt = || {
+            media
+                .slots
+                .lock()
+                .unwrap()
+                .reserve(first.other(), other, 500_000, Default::default())
+        };
+        assert_eq!(attempt().err().unwrap().code, crate::Code::AlreadyConnected);
+        assert!(!v.track.closed());
+        v.track.close(None);
+        assert_eq!(attempt().err().unwrap().code, crate::Code::DeviceReleasing);
+        worker.unwrap().finish(&media, Ok(()));
+        assert!(attempt().unwrap().1.is_some());
+        drop(media);
+        writer.join().unwrap();
     }
 }
 

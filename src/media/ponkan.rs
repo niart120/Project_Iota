@@ -66,8 +66,47 @@ fn startup_packet_does_not_end_capture() {
     assert!(!recoverable(&Error::Stopped));
 }
 
-pub(super) fn run(device: &str, sink: &Sink) -> std::result::Result<(), String> {
-    let devices = enumerate().map_err(|e| e.to_string())?;
+pub(super) fn candidates(
+    slots: &Mutex<Slots>,
+    scan: &Mutex<()>,
+    list: impl FnOnce() -> std::result::Result<Vec<Device>, String>,
+) -> std::result::Result<Vec<Device>, String> {
+    let _scan = scan.lock().unwrap();
+    {
+        let slots = slots.lock().unwrap();
+        if slots.shutdown {
+            return Ok(Vec::new());
+        }
+        if let Some(session) = slots
+            .sessions
+            .iter()
+            .flatten()
+            .find(|s| valid_device(&s.source.device) && !s.source.finished())
+        {
+            if session.source.releasing() {
+                return Ok(Vec::new());
+            }
+            return Ok(vec![Device {
+                device: session.source.device.clone(),
+                name: "Ponkan".into(),
+            }]);
+        }
+    }
+    list()
+}
+
+pub(super) fn run(device: &str, sink: &Sink, scan: &Mutex<()>) -> std::result::Result<(), String> {
+    // 予約後の一覧は Source を参照する。先行する列挙だけを待つ。
+    let devices = {
+        let _scan = scan.lock().unwrap();
+        if sink.stopped() {
+            return Ok(());
+        }
+        enumerate().map_err(|e| e.to_string())?
+    };
+    if sink.stopped() {
+        return Ok(());
+    }
     let mut matching = devices.iter().filter(|d| key(d) == device);
     let selected = matching
         .next()
