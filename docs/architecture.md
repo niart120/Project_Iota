@@ -4,7 +4,7 @@
 
 ## 全体構成と所有者の境界
 
-IOTA は単一の Windows コンソールプロセス内で、Tokio ランタイム上の HTTP / MCP サーバーと、同期 I/O を担う専用 OS スレッド群を組み合わせて動作します。各資源の所有者を 1 か所に絞り、非同期タスクが機器やファイルを直接ロックしない構造にしています。
+IOTA は単一のプロセス内で、Tokio ランタイム上の HTTP / MCP サーバーと、同期 I/O を担う専用 OS スレッド群を組み合わせて動作します。各資源の所有者を 1 か所に絞り、非同期タスクが機器やファイルを直接ロックしない構造にしています。
 
 | 領域 | 主なモジュール | 所有者・実行コンテキスト | 守るべき性質 |
 |---|---|---|---|
@@ -23,7 +23,7 @@ IOTA は単一の Windows コンソールプロセス内で、Tokio ランタイ
 [src/main.rs](../src/main.rs) は以下の順序で初期化を進めます。
 
 1. **設定検証**: `Config::load` で TOML 全体（型・範囲・整合性）を検証し、不正があればポート待受や機器接続より前に終了コード `1` で終了します（[src/config.rs](../src/config.rs)）。
-2. **終了通知と待受の準備**: Tokio ランタイムを起動し、`Ctrl+C` / `Ctrl+Break` の両シグナルを機器接続より先に登録します（[src/shutdown.rs](../src/shutdown.rs)）。続いて `127.0.0.1:<port>` をバインドします。
+2. **終了通知と待受の準備**: Tokio ランタイムを起動し、Windows では `Ctrl+C` と `Ctrl+Break`、Linux では `SIGINT` と `SIGTERM` を機器接続より先に登録します（[src/shutdown.rs](../src/shutdown.rs)）。続いて `127.0.0.1:<port>` をバインドします。
 3. **共有状態の構築**: 記録スレッド（`Log::start`）と入力スレッド（`Input::start`）を起動します。`Input::start` は通常操作用の `Input` と、終了依頼専用の `InputWorker` を分けて返します。HTTP / MCP で共有する `App`（`Arc<Server>`）には `Input` のみを渡し、`InputWorker` は終了制御タスク（`supervise`）だけが所有します。
 4. **起動時自動接続と待受開始**: `serve` タスク内で設定ファイルに指定された機器への接続（`connect`）を 1 回だけ試みたあと、`axum::serve` で待受を開始します。機器接続に失敗してもサーバーは起動を続けます。自動接続中に終了通知が届いた場合は `closing` トークンで中断し、待受に入らず終了します。
 
@@ -71,13 +71,13 @@ HTTP・MCP ともに、外部の生 JSON を共通の検証経路に通してか
 
 ### 単調時計
 
-[src/clock.rs](../src/clock.rs) は Windows の `QueryPerformanceFrequency`（`LazyLock` による初回参照時に 1 回取得）と `QueryPerformanceCounter` を用い、`(ticks * 1_000_000) / hz` を `i128` 経由で `i64` マイクロ秒に切り捨てて返します。プロセス起動時にゼロへ戻さず、同一 PC 上の他プロセスと基準を共有します。
+[src/clock.rs](../src/clock.rs) は Windows の `QueryPerformanceFrequency`（`LazyLock` による初回参照時に 1 回取得）と `QueryPerformanceCounter` を用い、`(ticks * 1_000_000) / hz` を `i128` 経由で `i64` マイクロ秒に切り捨てて返します。Linux では `CLOCK_MONOTONIC` の秒とナノ秒をマイクロ秒に切り捨てます。同じ OS と時刻名前空間で時計の原点を共有します。
 
 ### 入力スレッドと予約順
 
 [src/input/worker.rs](../src/input/worker.rs) は 1 本の専用 OS スレッドを起動し、シリアルポート・現在の押下状態 `State`・予約キュー・実行中/完了済みジョブをすべて `Scheduler`（[src/input.rs](../src/input.rs)）内に閉じ込めます。要求タスクは `mpsc::Sender<Task>` でクロージャを送り、`oneshot` で結果を受け取るため、機器ロックの競合が起きません。
 
-- **高分解能待機**: [src/input/wait.rs](../src/input/wait.rs) は Windows の自動リセットイベント（新着要求・終了通知）と `CREATE_WAITABLE_TIMER_HIGH_RESOLUTION` タイマーを `WaitForMultipleObjects` で同時に待ちます。タイマーの相対時間は待機直前の QPC から計算し、起床後の送信可否は必ず QPC を読み直して判定するため、予定時刻より早く送信しません。なお、スピン待機は CPU 負荷に見合う効果を実機で確認できていないため採用していません。
+- **高分解能待機**: [src/input/wait.rs](../src/input/wait.rs) は Windows の自動リセットイベント（新着要求・終了通知）と `CREATE_WAITABLE_TIMER_HIGH_RESOLUTION` タイマーを `WaitForMultipleObjects` で同時に待ちます。タイマーの相対時間は待機直前の QPC から計算し、起床後の送信可否は必ず QPC を読み直して判定するため、予定時刻より早く送信しません。[Linux の待機](../src/input/wait_linux.rs) は条件変数を使います。キューが空になってから待機開始までに届く通知もフラグで保持し、起床後は同じ送信判定を通します。
 - **予約キューの順序**: `BTreeMap<(i64, u64, usize), Command>` のキーを `(予定時刻, 受付連番, 要求内展開順)` とすることで、予定時刻順・同時刻の受付順・展開順を一意に保証します。
 - **保持・解除・停止**: 状態はコントローラー全体で 1 つです。`hold_us` は展開時に解除命令を追加するだけで、現在状態に期限を持ちません。`stop` は結果通知より先に全解除フレームの送信を行い、全予約を取り消します。接続は維持します。
 - **送信失敗と生存確認異常**: 送信失敗（`write_failed`）では、失敗を起こした要求とすでに一部送信済みの他要求が `failed`、未開始の要求が `cancelled` になります。250 ms ごとの生存確認異常（`device_lost`）では、一部送信済みを含む未完了の要求をすべて `cancelled` とします。いずれの場合も 1 回だけ全解除フレームの送信を試みてポートを切断します。

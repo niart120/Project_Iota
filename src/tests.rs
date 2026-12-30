@@ -506,6 +506,26 @@ async fn mcp_request(r: &Router, version: &str, method: &str) -> Value {
 }
 
 #[tokio::test]
+async fn server_reports_platform_and_its_monotonic_clock() {
+    let (_, r, worker) = fixture();
+    let status = request(&r, "POST", "/api/v1/status", "{}", 200).await;
+    assert_eq!(status["os"], std::env::consts::OS);
+    assert_eq!(status["arch"], std::env::consts::ARCH);
+    let start = now();
+    let reply = request(&r, "POST", "/api/v1/clock", "{}", 200).await;
+    assert!((start..=now()).contains(&reply["now_us"].as_i64().unwrap()));
+    assert_eq!(
+        reply["clock"],
+        if cfg!(windows) {
+            "QPC"
+        } else {
+            "CLOCK_MONOTONIC"
+        }
+    );
+    worker.begin_shutdown().await.unwrap();
+}
+
+#[tokio::test]
 async fn mcp_discovery_and_stateless_call() {
     let (_, r, input_worker) = fixture();
     let version = "2026-07-28";
@@ -515,7 +535,7 @@ async fn mcp_discovery_and_stateless_call() {
         json!(["2025-06-18", "2025-11-25", version])
     );
     let result = mcp_request(&r, version, "tools/call").await;
-    assert_eq!(result["structuredContent"]["clock"], "QPC");
+    assert_eq!(result["structuredContent"]["clock"], clock::NAME);
     input_worker.begin_shutdown().await.unwrap();
 }
 

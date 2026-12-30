@@ -695,7 +695,7 @@
           "server"
         ],
         "summary": "サーバー時計を取得する",
-        "description": "この PC の単調増加時計（QPC）の現在値をマイクロ秒で返す。`start_us`・`at_us`・`sent_us`・`after_us` と同じ時計基準を使い、現実の日時とは関係しない。\n例の `now_us = 4800000` から 200 ms 後に送る場合は `at_us = 5000000` を指定する。すでに予定時刻を過ぎている命令は送信順に従って速やかに送信されるため、通信と受付にかかる時間を見込んで指定する。",
+        "description": "この PC の単調増加時計の現在値をマイクロ秒で返す。`start_us`・`at_us`・`sent_us`・`after_us` と同じ時計基準を使い、現実の日時とは関係しない。\n例の `now_us = 4800000` から 200 ms 後に送る場合は `at_us = 5000000` を指定する。すでに予定時刻を過ぎている命令は送信順に従って速やかに送信されるため、通信と受付にかかる時間を見込んで指定する。",
         "operationId": "clock",
         "requestBody": {
           "content": {
@@ -710,7 +710,7 @@
         },
         "responses": {
           "200": {
-            "description": "現在のサーバー時計（QPC）。",
+            "description": "現在のサーバーの単調増加時計。",
             "content": {
               "application/json": {
                 "schema": {
@@ -2297,6 +2297,7 @@
                 "examples": {
                   "disconnected": {
                     "value": {
+                      "arch": "x86_64",
                       "audio": {
                         "device": null,
                         "error": null,
@@ -2323,6 +2324,7 @@
                         "default_max_height": 480,
                         "default_max_width": 640
                       },
+                      "os": "windows",
                       "recording_errors": {},
                       "version": "1.1.0",
                       "video": {
@@ -3187,7 +3189,7 @@
   "tags": [
     {
       "name": "server",
-      "description": "サーバーの起動状態と QPC 時計"
+      "description": "サーバーの起動状態と単調増加時計"
     },
     {
       "name": "input",
@@ -3386,12 +3388,15 @@
       "Clock": {
         "properties": {
           "clock": {
-            "const": "QPC",
-            "description": "時計の種類。Windows では常に QPC。",
+            "description": "Windows は QPC、Linux は CLOCK_MONOTONIC。",
+            "enum": [
+              "QPC",
+              "CLOCK_MONOTONIC"
+            ],
             "type": "string"
           },
           "now_us": {
-            "description": "この PC の単調増加時計（QPC）の現在値（マイクロ秒）。",
+            "description": "この PC の単調増加時計の現在値（マイクロ秒）。",
             "format": "int64",
             "maximum": 9223372036854775807,
             "minimum": 0,
@@ -3967,7 +3972,7 @@
         "additionalProperties": false,
         "properties": {
           "after_us": {
-            "description": "取得時刻がこの QPC 時刻（マイクロ秒）を厳密に超える画像を待つ。",
+            "description": "取得時刻がこのサーバー時刻（マイクロ秒）を厳密に超える画像を待つ。",
             "format": "int64",
             "maximum": 9223372036854775807,
             "minimum": 0,
@@ -4155,7 +4160,7 @@
         },
         "properties": {
           "at_us": {
-            "description": "絶対時刻（QPC、マイクロ秒）。使う場合は全行に指定し、offset_us は省く。",
+            "description": "絶対時刻（サーバー時計、マイクロ秒）。使う場合は全行に指定し、offset_us は省く。",
             "format": "int64",
             "maximum": 9223372036854775807,
             "minimum": 0,
@@ -4339,7 +4344,7 @@
             "type": "string"
           },
           "start_us": {
-            "description": "操作列の開始予定時刻（QPC、マイクロ秒）。",
+            "description": "操作列の開始予定時刻（サーバー時計、マイクロ秒）。",
             "format": "int64",
             "maximum": 9223372036854775807,
             "minimum": 0,
@@ -4363,7 +4368,7 @@
         },
         "properties": {
           "at_us": {
-            "description": "絶対時刻（QPC、マイクロ秒）。使う場合は全行に指定し、offset_us は省く。",
+            "description": "絶対時刻（サーバー時計、マイクロ秒）。使う場合は全行に指定し、offset_us は省く。",
             "format": "int64",
             "maximum": 9223372036854775807,
             "minimum": 0,
@@ -4422,7 +4427,7 @@
             "type": "integer"
           },
           "sent_us": {
-            "description": "送信に成功した各命令の PC 側送信開始時刻（QPC、マイクロ秒）を送信順に並べた配列。ゲーム機側の反映時刻は含まない。",
+            "description": "送信に成功した各命令の PC 側送信開始時刻（サーバー時計、マイクロ秒）を送信順に並べた配列。ゲーム機側の反映時刻は含まない。",
             "items": {
               "format": "int64",
               "maximum": 9223372036854775807,
@@ -4432,7 +4437,7 @@
             "type": "array"
           },
           "start_us": {
-            "description": "受付時に確定した操作列の開始予定時刻（QPC、マイクロ秒）。最初の実送信時刻とは区別する。",
+            "description": "受付時に確定した操作列の開始予定時刻（サーバー時計、マイクロ秒）。最初の実送信時刻とは区別する。",
             "format": "int64",
             "maximum": 9223372036854775807,
             "minimum": 0,
@@ -4487,7 +4492,7 @@
             "type": "string"
           },
           "start_us": {
-            "description": "操作列の開始予定時刻（QPC、マイクロ秒）。省略時は相対時刻指定なら受付時刻、絶対時刻指定なら最小の at_us を使う。絶対時刻指定で明示する場合は最小の at_us 以前に限る。",
+            "description": "操作列の開始予定時刻（サーバー時計、マイクロ秒）。省略時は相対時刻指定なら受付時刻、絶対時刻指定なら最小の at_us を使う。絶対時刻指定で明示する場合は最小の at_us 以前に限る。",
             "format": "int64",
             "maximum": 9223372036854775807,
             "minimum": 0,
@@ -4597,6 +4602,13 @@
       },
       "Status": {
         "properties": {
+          "arch": {
+            "enum": [
+              "x86_64",
+              "aarch64"
+            ],
+            "type": "string"
+          },
           "audio": {
             "$ref": "#/components/schemas/AudioStatus"
           },
@@ -4615,6 +4627,13 @@
             "$ref": "#/components/schemas/McpDefaults",
             "description": "MCP 画像取得で寸法を省略した辺に適用する既定上限。個別の要求で上書きできる。"
           },
+          "os": {
+            "enum": [
+              "windows",
+              "linux"
+            ],
+            "type": "string"
+          },
           "recording_errors": {
             "additionalProperties": {
               "type": "string"
@@ -4632,6 +4651,8 @@
         },
         "required": [
           "version",
+          "os",
+          "arch",
           "instance_id",
           "input",
           "video",
@@ -4894,7 +4915,7 @@
     },
     "headers": {
       "At-Us": {
-        "description": "画像の取得時刻（QPC、マイクロ秒）。",
+        "description": "画像の取得時刻（サーバー時計、マイクロ秒）。",
         "required": true,
         "schema": {
           "$ref": "#/components/schemas/Clock/properties/now_us"

@@ -151,7 +151,7 @@ struct Patch {
 #[derive(Deserialize, Serialize, Clone, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct Timing {
-    /// 絶対時刻（QPC、マイクロ秒）。使う場合は全行に指定し、offset_us は省く。
+    /// 絶対時刻（サーバー時計、マイクロ秒）。使う場合は全行に指定し、offset_us は省く。
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(default,with="Time",transform=no_null_default)]
     at_us: Option<i64>,

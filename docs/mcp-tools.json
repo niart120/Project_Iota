@@ -6,7 +6,7 @@
       "openWorldHint": true,
       "readOnlyHint": false
     },
-    "description": "短い操作を同期実行し、終了を確認してから最新画像を撮る。途中撮影なしの正常完了かつ最終画像取得成功では画像だけを返し、それ以外は構造化結果（input と captures）も返す。構造化結果がある場合は isError が false でも input.status と input.sent を確認する。途中取消では解除予約も消えるため status で押下状態を確認する。操作終了後の新しい画像は待たないため、画面が変わらなくても同じ操作を繰り返さず、まず observe で確認する。途中撮影は capture_offsets_us に開始予定時刻からの経過時間を重複なく昇順で指定する。指定できるのは自動解除を含む最後の送信予定より前に限る。入力の取消・失敗時は未着手の途中枠を飛ばし、最終撮影を試みる。各撮影枠の成否と欠落理由は captures で示す。撮影失敗でも操作は継続する。応答が途切れても自動再送しない。長い操作や途中で取り消したい操作には dispatch を使う。\ncommands の規則:\n- 各行は patch（差分）か replace（全置換）の一方を指定する。例（A を 100 ms 押す）: {\"commands\":[{\"patch\":{\"press\":[\"A\"]},\"hold_us\":100000}]}。同時押しで保持時間が同じなら 1 つの press にまとめ、保持時間が違う場合は同時刻の別行にする。{\"replace\":{}} は全解除だが未実行の予約は残る。\n- 時刻・時間は小数点・指数・-0 を使わない整数マイクロ秒。列全体で相対時刻指定か絶対時刻指定のどちらか一方に統一する。相対時刻指定の offset_us は前の命令からの待ち時間ではなく開始予定時刻からの経過時間、絶対時刻指定の at_us は clock と同じ QPC 時刻を使う。すでに予定時刻を過ぎている命令は、送信順に従って速やかに送信する。\n- hold_us を指定すると、その行の予定時刻に hold_us を加えた時刻に自動解除を予約する。押下するボタン、中心以外の方向キー・スティック、接触中のタッチ（[0, 0] を含む）をまとめて解除する。解除だけの行には指定できない。途中で同じ入力を押し直しても先に登録した解除予約は残り、送信が遅れても後続の予定時刻は変わらない。省略時は別命令や stop で上書き・解除されるまで保持する。sent と total は自動解除を含む基本命令数。\n- 対応ボタンとタッチ可否は status の input.capabilities で確認する。未対応の指定は送信前に列全体を拒否する。command_limit_exceeded は自動解除を含めて列を短くし、queue_full は予約の空きを待って予定時刻を見直す。",
+    "description": "短い操作を同期実行し、終了を確認してから最新画像を撮る。途中撮影なしの正常完了かつ最終画像取得成功では画像だけを返し、それ以外は構造化結果（input と captures）も返す。構造化結果がある場合は isError が false でも input.status と input.sent を確認する。途中取消では解除予約も消えるため status で押下状態を確認する。操作終了後の新しい画像は待たないため、画面が変わらなくても同じ操作を繰り返さず、まず observe で確認する。途中撮影は capture_offsets_us に開始予定時刻からの経過時間を重複なく昇順で指定する。指定できるのは自動解除を含む最後の送信予定より前に限る。入力の取消・失敗時は未着手の途中枠を飛ばし、最終撮影を試みる。各撮影枠の成否と欠落理由は captures で示す。撮影失敗でも操作は継続する。応答が途切れても自動再送しない。長い操作や途中で取り消したい操作には dispatch を使う。\ncommands の規則:\n- 各行は patch（差分）か replace（全置換）の一方を指定する。例（A を 100 ms 押す）: {\"commands\":[{\"patch\":{\"press\":[\"A\"]},\"hold_us\":100000}]}。同時押しで保持時間が同じなら 1 つの press にまとめ、保持時間が違う場合は同時刻の別行にする。{\"replace\":{}} は全解除だが未実行の予約は残る。\n- 時刻・時間は小数点・指数・-0 を使わない整数マイクロ秒。列全体で相対時刻指定か絶対時刻指定のどちらか一方に統一する。相対時刻指定の offset_us は前の命令からの待ち時間ではなく開始予定時刻からの経過時間、絶対時刻指定の at_us は clock と同じサーバー時刻を使う。すでに予定時刻を過ぎている命令は、送信順に従って速やかに送信する。\n- hold_us を指定すると、その行の予定時刻に hold_us を加えた時刻に自動解除を予約する。押下するボタン、中心以外の方向キー・スティック、接触中のタッチ（[0, 0] を含む）をまとめて解除する。解除だけの行には指定できない。途中で同じ入力を押し直しても先に登録した解除予約は残り、送信が遅れても後続の予定時刻は変わらない。省略時は別命令や stop で上書き・解除されるまで保持する。sent と total は自動解除を含む基本命令数。\n- 対応ボタンとタッチ可否は status の input.capabilities で確認する。未対応の指定は送信前に列全体を拒否する。command_limit_exceeded は自動解除を含めて列を短くし、queue_full は予約の空きを待って予定時刻を見直す。",
     "inputSchema": {
       "$defs": {
         "Button": {
@@ -274,7 +274,7 @@
           },
           "properties": {
             "at_us": {
-              "description": "絶対時刻（QPC、マイクロ秒）。使う場合は全行に指定し、offset_us は省く。",
+              "description": "絶対時刻（サーバー時計、マイクロ秒）。使う場合は全行に指定し、offset_us は省く。",
               "format": "int64",
               "maximum": 9223372036854775807,
               "minimum": 0,
@@ -314,7 +314,7 @@
           },
           "properties": {
             "at_us": {
-              "description": "絶対時刻（QPC、マイクロ秒）。使う場合は全行に指定し、offset_us は省く。",
+              "description": "絶対時刻（サーバー時計、マイクロ秒）。使う場合は全行に指定し、offset_us は省く。",
               "format": "int64",
               "maximum": 9223372036854775807,
               "minimum": 0,
@@ -397,7 +397,7 @@
           "type": "integer"
         },
         "start_us": {
-          "description": "操作列の開始予定時刻（QPC、マイクロ秒）。省略時は相対時刻指定なら受付時刻、絶対時刻指定なら最小の at_us を使う。絶対時刻指定で明示する場合は最小の at_us 以前に限る。",
+          "description": "操作列の開始予定時刻（サーバー時計、マイクロ秒）。省略時は相対時刻指定なら受付時刻、絶対時刻指定なら最小の at_us を使う。絶対時刻指定で明示する場合は最小の at_us 以前に限る。",
           "format": "int64",
           "maximum": 9223372036854775807,
           "minimum": 0,
@@ -554,7 +554,7 @@
       "openWorldHint": false,
       "readOnlyHint": true
     },
-    "description": "この PC の単調増加時計 QPC の現在値 now_us を整数マイクロ秒で返す。start_us・at_us・after_us と同じ基準を使い、現実の日時とは関係しない。",
+    "description": "この PC の単調増加時計の現在値 now_us を整数マイクロ秒で返す。start_us・at_us・after_us と同じ基準を使い、現実の日時とは関係しない。",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -565,12 +565,15 @@
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
         "clock": {
-          "const": "QPC",
-          "description": "時計の種類。Windows では常に QPC。",
+          "description": "Windows は QPC、Linux は CLOCK_MONOTONIC。",
+          "enum": [
+            "QPC",
+            "CLOCK_MONOTONIC"
+          ],
           "type": "string"
         },
         "now_us": {
-          "description": "この PC の単調増加時計（QPC）の現在値（マイクロ秒）。",
+          "description": "この PC の単調増加時計の現在値（マイクロ秒）。",
           "format": "int64",
           "maximum": 9223372036854775807,
           "minimum": 0,
@@ -2019,7 +2022,7 @@
       "openWorldHint": true,
       "readOnlyHint": false
     },
-    "description": "非同期で操作列を予約する。長時間の操作や個別取消が必要な場合に使う。受付時に返る request_id を控え、poll で結果を確認する。通信切断後も予約は継続する。個別の取消には cancel、全解除には stop を使う。応答を失った場合は自動再送せず status で押下状態と未送信の基本命令数を確認する。\ncommands の規則:\n- 各行は patch（差分）か replace（全置換）の一方を指定する。例（A を 100 ms 押す）: {\"commands\":[{\"patch\":{\"press\":[\"A\"]},\"hold_us\":100000}]}。同時押しで保持時間が同じなら 1 つの press にまとめ、保持時間が違う場合は同時刻の別行にする。{\"replace\":{}} は全解除だが未実行の予約は残る。\n- 時刻・時間は小数点・指数・-0 を使わない整数マイクロ秒。列全体で相対時刻指定か絶対時刻指定のどちらか一方に統一する。相対時刻指定の offset_us は前の命令からの待ち時間ではなく開始予定時刻からの経過時間、絶対時刻指定の at_us は clock と同じ QPC 時刻を使う。すでに予定時刻を過ぎている命令は、送信順に従って速やかに送信する。\n- hold_us を指定すると、その行の予定時刻に hold_us を加えた時刻に自動解除を予約する。押下するボタン、中心以外の方向キー・スティック、接触中のタッチ（[0, 0] を含む）をまとめて解除する。解除だけの行には指定できない。途中で同じ入力を押し直しても先に登録した解除予約は残り、送信が遅れても後続の予定時刻は変わらない。省略時は別命令や stop で上書き・解除されるまで保持する。sent と total は自動解除を含む基本命令数。\n- 対応ボタンとタッチ可否は status の input.capabilities で確認する。未対応の指定は送信前に列全体を拒否する。command_limit_exceeded は自動解除を含めて列を短くし、queue_full は予約の空きを待って予定時刻を見直す。",
+    "description": "非同期で操作列を予約する。長時間の操作や個別取消が必要な場合に使う。受付時に返る request_id を控え、poll で結果を確認する。通信切断後も予約は継続する。個別の取消には cancel、全解除には stop を使う。応答を失った場合は自動再送せず status で押下状態と未送信の基本命令数を確認する。\ncommands の規則:\n- 各行は patch（差分）か replace（全置換）の一方を指定する。例（A を 100 ms 押す）: {\"commands\":[{\"patch\":{\"press\":[\"A\"]},\"hold_us\":100000}]}。同時押しで保持時間が同じなら 1 つの press にまとめ、保持時間が違う場合は同時刻の別行にする。{\"replace\":{}} は全解除だが未実行の予約は残る。\n- 時刻・時間は小数点・指数・-0 を使わない整数マイクロ秒。列全体で相対時刻指定か絶対時刻指定のどちらか一方に統一する。相対時刻指定の offset_us は前の命令からの待ち時間ではなく開始予定時刻からの経過時間、絶対時刻指定の at_us は clock と同じサーバー時刻を使う。すでに予定時刻を過ぎている命令は、送信順に従って速やかに送信する。\n- hold_us を指定すると、その行の予定時刻に hold_us を加えた時刻に自動解除を予約する。押下するボタン、中心以外の方向キー・スティック、接触中のタッチ（[0, 0] を含む）をまとめて解除する。解除だけの行には指定できない。途中で同じ入力を押し直しても先に登録した解除予約は残り、送信が遅れても後続の予定時刻は変わらない。省略時は別命令や stop で上書き・解除されるまで保持する。sent と total は自動解除を含む基本命令数。\n- 対応ボタンとタッチ可否は status の input.capabilities で確認する。未対応の指定は送信前に列全体を拒否する。command_limit_exceeded は自動解除を含めて列を短くし、queue_full は予約の空きを待って予定時刻を見直す。",
     "inputSchema": {
       "$defs": {
         "Button": {
@@ -2287,7 +2290,7 @@
           },
           "properties": {
             "at_us": {
-              "description": "絶対時刻（QPC、マイクロ秒）。使う場合は全行に指定し、offset_us は省く。",
+              "description": "絶対時刻（サーバー時計、マイクロ秒）。使う場合は全行に指定し、offset_us は省く。",
               "format": "int64",
               "maximum": 9223372036854775807,
               "minimum": 0,
@@ -2327,7 +2330,7 @@
           },
           "properties": {
             "at_us": {
-              "description": "絶対時刻（QPC、マイクロ秒）。使う場合は全行に指定し、offset_us は省く。",
+              "description": "絶対時刻（サーバー時計、マイクロ秒）。使う場合は全行に指定し、offset_us は省く。",
               "format": "int64",
               "maximum": 9223372036854775807,
               "minimum": 0,
@@ -2385,7 +2388,7 @@
           "type": "string"
         },
         "start_us": {
-          "description": "操作列の開始予定時刻（QPC、マイクロ秒）。省略時は相対時刻指定なら受付時刻、絶対時刻指定なら最小の at_us を使う。絶対時刻指定で明示する場合は最小の at_us 以前に限る。",
+          "description": "操作列の開始予定時刻（サーバー時計、マイクロ秒）。省略時は相対時刻指定なら受付時刻、絶対時刻指定なら最小の at_us を使う。絶対時刻指定で明示する場合は最小の at_us 以前に限る。",
           "format": "int64",
           "maximum": 9223372036854775807,
           "minimum": 0,
@@ -2407,7 +2410,7 @@
           "type": "string"
         },
         "start_us": {
-          "description": "操作列の開始予定時刻（QPC、マイクロ秒）。",
+          "description": "操作列の開始予定時刻（サーバー時計、マイクロ秒）。",
           "format": "int64",
           "maximum": 9223372036854775807,
           "minimum": 0,
@@ -2598,13 +2601,13 @@
       "openWorldHint": true,
       "readOnlyHint": true
     },
-    "description": "入力せずに最新の画面を PNG で取得する。成功時は画像だけを返す。寸法と時刻は小数点・指数・-0 を使わない整数で指定する。前回と同じ画像が返ることもある。新しい画像を最大 1 秒待つには after_us を省いて wait_us に 1000000 を指定する（要求時刻より後の画像が届き次第返す）。after_us を指定するとその QPC 時刻より後の画像を待ち、wait_us 省略時は limits.max_wait_us まで待つ。両方省略すると最新画像を即時返し、wait_us が 0 なら即時判定する。寸法は省略した辺だけ status の mcp の既定値を使うため、大きく撮るには max_width と max_height を両方指定する。入力反映は保証しないため、画面が変わらなければ再入力の前に再観測する。",
+    "description": "入力せずに最新の画面を PNG で取得する。成功時は画像だけを返す。寸法と時刻は小数点・指数・-0 を使わない整数で指定する。前回と同じ画像が返ることもある。新しい画像を最大 1 秒待つには after_us を省いて wait_us に 1000000 を指定する（要求時刻より後の画像が届き次第返す）。after_us を指定するとそのサーバー時刻より後の画像を待ち、wait_us 省略時は limits.max_wait_us まで待つ。両方省略すると最新画像を即時返し、wait_us が 0 なら即時判定する。寸法は省略した辺だけ status の mcp の既定値を使うため、大きく撮るには max_width と max_height を両方指定する。入力反映は保証しないため、画面が変わらなければ再入力の前に再観測する。",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
       "properties": {
         "after_us": {
-          "description": "取得時刻がこの QPC 時刻（マイクロ秒）を厳密に超える画像を待つ。",
+          "description": "取得時刻がこのサーバー時刻（マイクロ秒）を厳密に超える画像を待つ。",
           "format": "int64",
           "maximum": 9223372036854775807,
           "minimum": 0,
@@ -3473,6 +3476,13 @@
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
+        "arch": {
+          "enum": [
+            "x86_64",
+            "aarch64"
+          ],
+          "type": "string"
+        },
         "audio": {
           "$ref": "#/$defs/AudioStatus"
         },
@@ -3491,6 +3501,13 @@
           "$ref": "#/$defs/McpDefaults",
           "description": "MCP 画像取得で寸法を省略した辺に適用する既定上限。個別の要求で上書きできる。"
         },
+        "os": {
+          "enum": [
+            "windows",
+            "linux"
+          ],
+          "type": "string"
+        },
         "recording_errors": {
           "additionalProperties": {
             "type": "string"
@@ -3508,6 +3525,8 @@
       },
       "required": [
         "version",
+        "os",
+        "arch",
         "instance_id",
         "input",
         "video",

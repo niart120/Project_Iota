@@ -3,6 +3,7 @@ mod command;
 mod device;
 #[cfg(test)]
 mod tests;
+#[cfg_attr(target_os = "linux", path = "input/wait_linux.rs")]
 mod wait;
 mod worker;
 pub use worker::{Input, InputWorker};
@@ -79,7 +80,7 @@ pub struct Receipt {
     /// 操作ごとに発行される不透明な文字列。照会と個別取消に使えるのは dispatch で受け付けた要求だけ。
     pub request_id: u64,
     #[schemars(range(min=0,max=i64::MAX))]
-    /// 操作列の開始予定時刻（QPC、マイクロ秒）。
+    /// 操作列の開始予定時刻（サーバー時計、マイクロ秒）。
     pub start_us: i64,
 }
 
@@ -170,7 +171,7 @@ pub struct Report {
     #[schemars(with = "String", length(min = 1))]
     /// 操作ごとに発行される不透明な文字列。照会と個別取消に使えるのは dispatch で受け付けた要求だけ。
     pub request_id: u64,
-    /// 受付時に確定した操作列の開始予定時刻（QPC、マイクロ秒）。最初の実送信時刻とは区別する。
+    /// 受付時に確定した操作列の開始予定時刻（サーバー時計、マイクロ秒）。最初の実送信時刻とは区別する。
     #[schemars(range(min=0,max=i64::MAX))]
     pub start_us: i64,
     pub status: Status,
@@ -179,7 +180,7 @@ pub struct Report {
     pub total: usize,
     /// 送信に成功した基本命令数。
     pub sent: usize,
-    /// 送信に成功した各命令の PC 側送信開始時刻（QPC、マイクロ秒）を送信順に並べた配列。ゲーム機側の反映時刻は含まない。
+    /// 送信に成功した各命令の PC 側送信開始時刻（サーバー時計、マイクロ秒）を送信順に並べた配列。ゲーム機側の反映時刻は含まない。
     #[schemars(inner(range(min=0,max=i64::MAX)))]
     pub sent_us: Vec<i64>,
     pub reason: Option<Reason>,

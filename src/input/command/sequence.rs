@@ -33,7 +33,7 @@ pub struct Request {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(default,with="String",length(min=1),transform=no_null_default)]
     instance_id: Option<String>,
-    /// 操作列の開始予定時刻（QPC、マイクロ秒）。省略時は相対時刻指定なら受付時刻、絶対時刻指定なら最小の at_us を使う。絶対時刻指定で明示する場合は最小の at_us 以前に限る。
+    /// 操作列の開始予定時刻（サーバー時計、マイクロ秒）。省略時は相対時刻指定なら受付時刻、絶対時刻指定なら最小の at_us を使う。絶対時刻指定で明示する場合は最小の at_us 以前に限る。
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(default,with="Time",transform=no_null_default)]
     start_us: Option<i64>,

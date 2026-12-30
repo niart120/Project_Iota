@@ -1,7 +1,9 @@
 //! シリアルポートは入力スレッドが接続から切断まで所有する。
 use super::{Capabilities, Port, State, TouchSize, invalid};
 use crate::{Error, Result, now};
-use std::{fmt, io::Write, time::Duration};
+#[cfg(windows)]
+use std::time::Duration;
+use std::{fmt, io::Write};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum Protocol {
@@ -271,6 +273,9 @@ impl Device {
         let name = target.to_string();
         let port = match target {
             Target::Mock => None,
+            #[cfg(target_os = "linux")]
+            Target::Serial(_) => return Err(invalid("Linux で未対応の入力機器です")),
+            #[cfg(windows)]
             Target::Serial(s) => Some(
                 serialport::new(&s.port, s.baud_rate())
                     .timeout(Duration::from_millis(250))

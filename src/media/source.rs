@@ -228,10 +228,17 @@ impl Sink {
             Ok(())
         } else if ponkan::valid_device(device) {
             ponkan::run(device, self, &media.ponkan_scan)
-        } else if self.kind == Kind::Video {
-            camera::run(device, self, Duration::from_micros(media.timeout_us as u64))
         } else {
-            wasapi::run(device, self)
+            match self.kind {
+                #[cfg(windows)]
+                Kind::Video => {
+                    camera::run(device, self, Duration::from_micros(media.timeout_us as u64))
+                }
+                #[cfg(windows)]
+                Kind::Audio => wasapi::run(device, self),
+                #[cfg(target_os = "linux")]
+                _ => Err("未対応の取得元です".into()),
+            }
         }
     }
 }

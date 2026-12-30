@@ -1,6 +1,6 @@
 # Project_Iota 開発ガイド
 
-対話・設計文書・検証報告は日本語。IOTAはWindows 11 x64向けのRust製ゲームI/Oプロキシ。実装状況は [README](README.md)、合意した振る舞いは [製品要求](docs/requirements.md)、現行設計は [アーキテクチャ](docs/architecture.md)、受入条件は [運用・記録・受入条件](docs/operations.md) を参照する。
+対話・設計文書・検証報告は日本語。IOTA は Windows 11 x64 と Linux（glibc 2.35 以上、x86_64 / Arm64）向けの Rust 製ゲーム I/O プロキシ。実装状況は [README](README.md)、合意した振る舞いは [製品要求](docs/requirements.md)、現行設計は [アーキテクチャ](docs/architecture.md)、受入条件は [運用・記録・受入条件](docs/operations.md) を参照する。
 
 ## 判断の分担
 
