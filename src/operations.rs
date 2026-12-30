@@ -60,11 +60,11 @@ pub struct InputConnect {
 #[schemars(inline)]
 #[allow(dead_code)]
 // 一部の検証器で $ が末尾の改行の直前にも一致するため、文字種も検査する。
-#[schemars(extend("not"={"pattern":"[^A-Z0-9]"}))]
-/// COM1～COM65535 のポート名。先頭ゼロは不可。
+#[schemars(extend("not"={"pattern":r"[\x00-\x1f\x7f-\x9f\u2028\u2029]"}))]
+/// Windows の COM1～COM65535 または Linux の USB シリアルポート。
 pub(crate) struct PortName(
     #[schemars(regex(
-        pattern = r"^COM([1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5])$"
+        pattern = r"^(COM([1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5])|/dev/tty(USB|ACM)[0-9]+|/dev/serial/by-(id|path)/([^./][^/]*|[.][^./][^/]*|[.][.][^/]+))$"
     ))]
     String,
 );
@@ -356,13 +356,26 @@ impl Server {
 fn serial_connect_checks_the_target_before_opening_the_port() {
     use serde_json::json;
     let parse = |v| args::<InputConnect>(v)?.target();
-    for (request, name) in [
+    #[cfg(target_os = "linux")]
+    let cases = [
+        (
+            json!({"port":"/dev/ttyUSB0","protocol":"3ds","baud_rate":115200}),
+            "3ds:/dev/ttyUSB0:115200",
+        ),
+        (
+            json!({"port":"/dev/serial/by-path/pci-0:1.0","protocol":"ch552"}),
+            "ch552:/dev/serial/by-path/pci-0:1.0",
+        ),
+    ];
+    #[cfg(windows)]
+    let cases = [
         (
             json!({"port":"COM3","protocol":"3ds","baud_rate":115200}),
             "3ds:COM3:115200",
         ),
         (json!({"port":"COM8","protocol":"ch552"}), "ch552:COM8"),
-    ] {
+    ];
+    for (request, name) in cases {
         let configured: Config = toml::from_str(&format!("input='{name}'")).unwrap();
         assert_eq!(Some(parse(request).unwrap()), configured.input);
     }
