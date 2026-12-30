@@ -1,4 +1,6 @@
 //! 機器を所有するスレッドと、再接続をまたがない配信・観測。
+#[cfg(target_os = "linux")]
+mod alsa_capture;
 #[cfg_attr(target_os = "linux", path = "media/v4l2.rs")]
 mod camera;
 mod mock;
@@ -161,7 +163,7 @@ pub fn valid_device(kind: Kind, device: &str) -> bool {
         #[cfg(windows)]
         Kind::Audio => wasapi::valid_device(device),
         #[cfg(target_os = "linux")]
-        Kind::Audio => false,
+        Kind::Audio => alsa_capture::valid_device(device),
     }
 }
 
@@ -349,8 +351,9 @@ impl Media {
         let rx = self.subscribe_listing(kind, move || {
             let mut devices = Devices::default();
             #[cfg(target_os = "linux")]
-            if kind == Kind::Video {
-                devices.append("v4l2", camera::list());
+            match kind {
+                Kind::Video => devices.append("v4l2", camera::list()),
+                Kind::Audio => alsa_capture::list(&mut devices),
             }
             #[cfg(windows)]
             match kind {

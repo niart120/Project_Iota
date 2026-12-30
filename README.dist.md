@@ -4,7 +4,7 @@ Windows 11 x64 と Linux x86_64・Arm64 向けのゲーム I/O プロキシで�
 
 ## Linux での起動
 
-glibc 2.35 以上の環境で、配布物と同じ名前の `.sha256` を同じディレクトリに置きます。対象の tar.gz が 1 つだけある状態で `sha256sum -c *.tar.gz.sha256` を実行し、照合後に `mkdir iota-linux && tar -xzf *.tar.gz -C iota-linux` で展開します。`cd iota-linux && ./iota` で起動し、Ctrl+C で停止します。実機 I/O は Experimental です。
+glibc 2.35 以上と `libasound.so.2` を備えた環境で、配布物と同じ名前の `.sha256` を同じディレクトリに置きます。対象の tar.gz が 1 つだけある状態で `sha256sum -c *.tar.gz.sha256` を実行し、照合後に `mkdir iota-linux && tar -xzf *.tar.gz -C iota-linux` で展開します。`cd iota-linux && ./iota` で起動し、Ctrl+C で停止します。実機 I/O は Experimental です。
 
 ## Windows の動作環境
 

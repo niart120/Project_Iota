@@ -54,6 +54,7 @@ uuid = { version = "1", features = ["v4"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 rustix = { version = "1", features = ["time", "fs", "event"] }
+alsa = "0.12.2"
 linuxvideo = "0.3.5"
 yuv = "0.8"
 zune-jpeg = "0.5.19"
