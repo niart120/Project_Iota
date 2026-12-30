@@ -6,6 +6,7 @@ pub struct Config {
     pub port: u16,
     pub input: Option<crate::input::Target>,
     pub video: Option<String>,
+    pub video_mode: Option<crate::media::VideoMode>,
     pub audio: Option<String>,
     pub mock_width: u32,
     pub mock_height: u32,
@@ -72,6 +73,7 @@ impl Default for Config {
             port: 10740,
             input: None,
             video: None,
+            video_mode: None,
             audio: None,
             mock_width: 1920,
             mock_height: 1080,
@@ -157,6 +159,9 @@ impl Config {
                     "{kind} = {d:?}: mock または {kind}/list の device を指定してください"
                 ));
             }
+        }
+        if c.video_mode.is_some() && !c.video.as_deref().is_some_and(crate::media::generic_video) {
+            return Err("video_mode には汎用映像機器の video を指定してください".into());
         }
         Ok(c)
     }

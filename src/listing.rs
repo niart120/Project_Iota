@@ -38,6 +38,12 @@ impl<T: Send + Sync + 'static> Listing<T> {
         (Self(Some(rx)), tx)
     }
 
+    pub fn running(&self) -> bool {
+        self.0
+            .as_ref()
+            .is_some_and(|rx| !rx.is_closed() && rx.borrow().is_none())
+    }
+
     pub fn subscribe(
         &mut self,
         run: impl FnOnce() -> T + Send + 'static,

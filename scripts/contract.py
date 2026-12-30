@@ -211,6 +211,18 @@ def check_arguments(catalog):
             validator.validate(valid)
             for case in [*invalid, None, []]:
                 assert not validator.is_valid(case), (op, case)
+    video = request_schema(paths["/video/connect"]["post"])
+    connect = tools["connect_device"]
+    for mode in ({"format":"YUYV"}, {"width":1920, "height":1080}, {"fps":{"numerator":60000,"denominator":1001}}):
+        arg = {"device":"camera:test","mode":mode}
+        video.validate(arg)
+        connect.validate(dict(arg, kind="video"))
+        assert not connect.is_valid(dict(arg, kind="audio"))
+        assert not connect.is_valid(dict(arg, kind="input"))
+    for bad in ({"width":0},{"height":None},{"fps":{"numerator":60,"denominator":0}},{"fps":60}):
+        arg = {"device":"camera:test","mode":bad}
+        assert not video.is_valid(arg)
+        assert not connect.is_valid(dict(arg, kind="video"))
     observe = request_schema(paths["/video/observe"]["post"])
     observe.validate({"format": "raw"})
     assert not observe.is_valid({"format": {"raw": None}})
@@ -350,6 +362,7 @@ async def tools():
             "cancel_all",
             "stop",
             "list_devices",
+            "list_video_modes",
             "connect_device",
             "disconnect_device",
         }
@@ -504,6 +517,8 @@ async def tools():
 
 def check_http():
     check_status_extensions(request("status"))
+    request("video/modes", {"device":"mock"}, 400)
+    request("video/connect", {"device":"mock","mode":{"width":640}}, 400)
     for kind in ["video", "audio", "input"]:
         request(kind + "/status")
         request(kind + "/connect", {"device": "mock"}, 409)
@@ -526,8 +541,8 @@ def check_http():
     request("input/cancel_all")
     request("input/stop")
     request("input/act", command)
-    # list は実機を列挙するため、ここでは公開スキーマと例だけを検査する。
-    assert set(spec["paths"]) - {"/video/list", "/audio/list", "/input/list"} == seen
+    # 実機の列挙と形式取得は capture_check で成功応答を検査する。
+    assert set(spec["paths"]) - {"/video/list", "/audio/list", "/input/list", "/video/modes"} == seen
     print(len(seen), "HTTP paths")
 
 

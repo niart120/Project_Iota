@@ -192,7 +192,7 @@ finally:
 
 ## MCP
 
-Streamable HTTP の URL は `http://127.0.0.1:10740/mcp` です。全 12 ツールの定義は [docs/mcp-tools.json](mcp-tools.json) にあります。
+Streamable HTTP の URL は `http://127.0.0.1:10740/mcp` です。全 13 ツールの定義は [docs/mcp-tools.json](mcp-tools.json) にあります。
 
 - `POST` で `Content-Type: application/json` と `Accept: application/json, text/event-stream` を指定します。
 - 応答は JSON、通知の受理は HTTP `202`。サーバー起点のイベント配信はなく `GET` は `405`、セッション ID は不要です。
@@ -243,6 +243,7 @@ with urlopen(req) as res:
 | 目的 | ツールとポイント |
 |---|---|
 | 機器・入力・上限の確認 | `status({})`。すでに接続済みなら列挙や再接続は不要 |
+| 汎用映像の入力形式 | `list_video_modes` の `modes` から [接続条件](media.md#汎用映像の入力形式)を選ぶ |
 | 未接続機器の探索 | `list_devices({"kind": "input"})`（`kind` は `input` / `video` / `audio`）。ポート名から通信方式は判定不可 |
 | 接続・切断 | `connect_device` に `kind` と各接続引数を渡します（例: `{"kind": "video", "device": "mock"}`）。入力は接続時に全解除フレームを送信します。切替時は先に `disconnect_device({"kind": "video"})` を呼びます |
 | 時計の取得 | `clock({})`。サーバーの単調増加時計の現在値 `now_us`（µs）を取得します |
@@ -281,6 +282,7 @@ A を 200 ms 押して離し、開始時・100 ms 後・終了時の 3 枠を撮
 |---|---|---|
 | `status`、`clock` | 対応する HTTP 応答と共通 | あり |
 | `dispatch`、`cancel_all`、`stop` | 対応する HTTP 応答から `instance_id` を除いた項目 | あり |
+| `list_video_modes` | HTTP と同じ `modes` 配列 | あり |
 | `list_devices`、`connect_device`、`disconnect_device` | 対応する HTTP 応答の最上位に `kind` を追加 | あり |
 | `cancel` | `request_id`、`status`、`total`、`sent`、`reason` | あり |
 | `poll` | `input`（上記進捗）、`captures`（応答時点の 1 枠）、異常・欠落時は `notice` | あり |
@@ -320,7 +322,7 @@ A を 200 ms 押して離し、開始時・100 ms 後・終了時の 3 枠を撮
 ### 通信切断時の挙動
 
 - `act_and_observe` の応答を失った場合、受理前か受理後かは応答だけでは判別できません。自動再送せず `status` で押下状態と未送信の基本命令数を確認してください。結果確認や個別取消が必要なら、最初から `dispatch` を使って `request_id` を控えます。`poll` の途中で切れても同じ `request_id` で再照会できます。
-- サーバーは通信切断を検知すると、その要求の `observe`・`act_and_observe`・`poll` の待機と撮影処理、および `list_devices` の列挙待ちを打ち切ります。保存依頼済みの画像は取り消されないため、タイミングにより未受信画像が保存されることがあります。
+- サーバーは通信切断を検知すると、その要求の `observe`・`act_and_observe`・`poll` の待機と撮影処理、および `list_devices`・`list_video_modes` の列挙待ちを打ち切ります。保存依頼済みの画像は取り消されないため、タイミングにより未受信画像が保存されることがあります。
 - 通信切断や JSON-RPC の `notifications/cancelled` で入力予約を取り消すことはできません。
 
 ## エラー

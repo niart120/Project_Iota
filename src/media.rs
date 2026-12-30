@@ -2,6 +2,9 @@
 #[cfg(windows)]
 mod camera;
 mod mock;
+mod modes;
+pub(crate) use modes::generic as generic_video;
+pub use modes::{VideoMode, VideoModes};
 mod pcm;
 mod picture;
 mod ponkan;
@@ -190,6 +193,7 @@ struct Slots {
     generation: u64,
     sessions: [Option<Session>; 2],
     listings: [Listing<Devices>; 2],
+    mode_scan: (String, Listing<modes::Scan>),
     shutdown: bool,
 }
 
@@ -212,6 +216,9 @@ impl Slots {
     ) -> Result<(Session, Option<Sink>)> {
         if self.shutdown {
             return Err(Error::shutting_down());
+        }
+        if kind == Kind::Video && self.mode_scan.0 == device && self.mode_scan.1.running() {
+            return Err(releasing());
         }
         if let Some(current) = &self.sessions[kind as usize] {
             if !current.track.closed() {
@@ -354,7 +361,12 @@ impl Media {
     }
 
     // 同じ機器に対する予約を全て済ませるまで、期限監視も取得も始めない。
-    fn start<const N: usize>(&self, kinds: [Kind; N], device: &str) -> [Result<Session>; N] {
+    fn start<const N: usize>(
+        &self,
+        kinds: [Kind; N],
+        device: &str,
+        mode: Option<VideoMode>,
+    ) -> [Result<Session>; N] {
         let mut slots = self.slots.lock().unwrap();
         let pending = kinds
             .map(|kind| slots.reserve(kind, device, self.buffer_us, Arc::downgrade(&self.log)));
@@ -367,7 +379,8 @@ impl Media {
 
         pending.map(|result| {
             result.map(|(session, worker)| {
-                if let Some(sink) = worker {
+                if let Some(mut sink) = worker {
+                    sink.mode = mode.clone().unwrap_or_default();
                     sink.spawn(self);
                 }
                 session
@@ -393,7 +406,12 @@ impl Media {
         });
     }
 
-    pub async fn connect_configured(&self, video: Option<&str>, audio: Option<&str>) {
+    pub async fn connect_configured(
+        &self,
+        video: Option<&str>,
+        audio: Option<&str>,
+        mode: Option<VideoMode>,
+    ) {
         let report = |kind: Kind, result: Result<Status>| {
             if let Err(e) = result
                 && e.code != crate::Code::DeviceError
@@ -405,14 +423,19 @@ impl Media {
             && audio == Some(id)
             && ponkan::valid_device(id)
         {
-            let [video, audio] = self.start([Kind::Video, Kind::Audio], id);
+            let [video, audio] = self.start([Kind::Video, Kind::Audio], id, None);
             report(Kind::Video, Self::ready(video).await);
             report(Kind::Audio, Self::ready(audio).await);
             return;
         }
         for (kind, device) in [(Kind::Video, video), (Kind::Audio, audio)] {
             if let Some(id) = device {
-                report(kind, self.connect(kind, id.to_owned()).await);
+                let result = if kind == Kind::Video {
+                    self.connect_mode(kind, id.to_owned(), mode.clone()).await
+                } else {
+                    self.connect(kind, id.to_owned()).await
+                };
+                report(kind, result);
             }
         }
     }
@@ -445,6 +468,19 @@ impl Media {
     }
 
     pub async fn connect(&self, kind: Kind, device: String) -> Result<Status> {
+        self.connect_mode(kind, device, None).await
+    }
+    pub async fn connect_mode(
+        &self,
+        kind: Kind,
+        device: String,
+        mode: Option<VideoMode>,
+    ) -> Result<Status> {
+        if mode.is_some() && (kind != Kind::Video || !modes::generic(&device)) {
+            return Err(
+                crate::operations::invalid("mode は汎用映像機器だけに指定できます").at("/mode"),
+            );
+        }
         if !valid_device(kind, &device) {
             return Err(Error::new(
                 crate::Code::InvalidArgument,
@@ -452,7 +488,7 @@ impl Media {
             )
             .at("/device"));
         }
-        let [session] = self.start([kind], &device);
+        let [session] = self.start([kind], &device, mode);
         Self::ready(session).await
     }
     pub async fn shutdown_all(&self) -> Result<()> {

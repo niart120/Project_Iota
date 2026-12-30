@@ -368,6 +368,30 @@ async fn shutdown_interrupts_startup_but_waits_for_device_release() {
 }
 
 #[tokio::test]
+async fn pending_mode_scan_excludes_only_the_target_video() {
+    let (media, writer) = test_media();
+    let (scan, tx) = Listing::pending();
+    media.slots.lock().unwrap().mode_scan = ("camera:busy".into(), scan);
+    let try_reserve = |id| {
+        media.slots.lock().unwrap().reserve(
+            Kind::Video,
+            id,
+            media.buffer_us,
+            Arc::downgrade(&media.log),
+        )
+    };
+    assert_eq!(
+        try_reserve("camera:busy").err().unwrap().code,
+        crate::Code::DeviceReleasing
+    );
+    let (_, worker) = try_reserve("camera:other").unwrap();
+    worker.unwrap().finish(&media, Ok(()));
+    drop(tx);
+    drop(media);
+    writer.join().unwrap();
+}
+
+#[tokio::test]
 async fn disconnect_times_out_but_retains_ownership_until_worker_releases_device() {
     let (mut media, writer) = test_media();
     media.timeout_us = 1000;

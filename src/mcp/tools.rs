@@ -47,7 +47,7 @@ pub(super) struct Target {
 #[serde(tag = "kind", rename_all = "lowercase")]
 enum Connection {
     Input(#[schemars(with = "InputOptions")] InputConnect),
-    Video(Connect),
+    Video(VideoConnect),
     Audio(Connect),
 }
 
@@ -56,7 +56,7 @@ enum Connection {
 // mock とシリアル設定の混在は外側で禁止する。
 #[derive(schemars::JsonSchema)]
 #[allow(dead_code)]
-#[schemars(extend("additionalProperties"=false,"not"={"required":["device"],"anyOf":[
+#[schemars(extend("additionalProperties"=false,"if"={"required":["mode"]},"then"={"properties":{"kind":{"const":"video"}}},"not"={"required":["device"],"anyOf":[
  {"required":["port"]},{"required":["protocol"]},{"required":["baud_rate"]}
 ]}))]
 struct ConnectDevice {
@@ -64,6 +64,8 @@ struct ConnectDevice {
     target: Target,
     #[schemars(flatten)]
     options: InputConnect,
+    #[schemars(default,with="media::VideoMode",transform=no_null_default)]
+    mode: Option<media::VideoMode>,
     #[schemars(flatten)]
     constraints: Connection,
 }
@@ -209,7 +211,19 @@ impl Iota {
         .await
     }
 
-    /// 未接続の系統を接続し、kind と接続状態を返す。入力は接続直後に全解除フレームを送信するため、確認済みの port と protocol のみ指定する。baud_rate 省略時は 3ds が 115200、他は 9600。映像・音声は list_devices の device を渡す。模擬機器は起動設定で許可された場合のみ device に mock を指定する。例: {"kind":"input","port":"COM8","protocol":"ch552"}、{"kind":"video","device":"mock"}。例のポートを推測で使わない。接続先を変える場合は先に disconnect_device を使う。
+    /// 未接続の汎用映像機器を一時的に開き、接続時の mode に使える候補を返す。device は list_devices の値。mock と Ponkan は対象外。
+    #[tool(input_schema=schema::input::<Connect>(),annotations(read_only_hint=true, destructive_hint=false,idempotent_hint=true,open_world_hint=true))]
+    async fn list_video_modes(
+        &self,
+        ct: CancellationToken,
+        Args(target): Args<Connect>,
+    ) -> Result<Json<media::VideoModes>> {
+        while_connected(ct, false, self.app.video_modes(target))
+            .await
+            .map(Json)
+    }
+
+    /// 汎用映像では list_video_modes の候補から mode の全項目または一部を指定できる。未接続の系統を接続し、kind と接続状態を返す。入力は接続直後に全解除フレームを送信するため、確認済みの port と protocol のみ指定する。baud_rate 省略時は 3ds が 115200、他は 9600。映像・音声は list_devices の device を渡す。模擬機器は起動設定で許可された場合のみ device に mock を指定する。例: {"kind":"input","port":"COM8","protocol":"ch552"}、{"kind":"video","device":"mock"}。例のポートを推測で使わない。接続先を変える場合は先に disconnect_device を使う。
     #[tool(
         input_schema = schema::input::<ConnectDevice>(),
         annotations(read_only_hint = false, destructive_hint = true, idempotent_hint = false, open_world_hint = true)
@@ -217,7 +231,7 @@ impl Iota {
     async fn connect_device(&self, Args(target): Args<Connection>) -> Result<Json<DeviceStatus>> {
         Ok(Json(match target {
             Connection::Input(a) => DeviceStatus::Input(self.app.input_connect(a).await?),
-            Connection::Video(a) => DeviceStatus::Video(self.app.media_connect(Video, a).await?),
+            Connection::Video(a) => DeviceStatus::Video(self.app.video_connect(a).await?),
             Connection::Audio(a) => DeviceStatus::Audio(self.app.media_connect(Audio, a).await?),
         }))
     }

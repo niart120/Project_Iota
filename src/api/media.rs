@@ -5,7 +5,7 @@ use super::{
 use super::{samples, schema, wire};
 use crate::{
     App, Result, ids, media,
-    operations::{Connect, Empty, invalid},
+    operations::{Connect, Empty, VideoConnect, invalid},
 };
 use axum::{
     Json,
@@ -22,6 +22,7 @@ pub(super) fn router() -> OpenApiRouter<App> {
     OpenApiRouter::new()
         .routes(routes!(observe))
         .routes(routes!(video_list))
+        .routes(routes!(video_modes))
         .routes(routes!(video_connect))
         .routes(routes!(video_disconnect))
         .routes(routes!(video_status))
@@ -49,11 +50,26 @@ async fn video_list(State(s): State<App>, _: Args<Empty>) -> Result<Json<media::
     s.devices(Kind::Video).await.map(Json)
 }
 
+/// 未接続の汎用映像機器の入力形式を列挙する
+///
+/// 機器を一時的に開き、解像度・毎秒フレーム数の分数・入力形式名の組を返す。接続時の変換や帯域は保証しない。
+#[utoipa::path(post,path="/video/modes",tag="video",operation_id="video_modes",
+    request_body(content=ref(schema::<Connect>()),example=json!({"device":"v4l2:/dev/video0"})),
+    responses((status=200,description="機器が提示した入力形式の候補。",body=ref(schema::<media::VideoModes>()),
+        examples(("camera"=(value=json!({"modes":[{"width":1920,"height":1080,"fps":{"numerator":60000,"denominator":1001},"format":"YUYV"}]}))))),wire::Modes)
+)]
+async fn video_modes(
+    State(s): State<App>,
+    Args(a): Args<Connect>,
+) -> Result<Json<media::VideoModes>> {
+    s.video_modes(a).await.map(Json)
+}
+
 /// 映像の取得を開始する
 ///
-/// `/video/list` で得た `device` を指定して取得を開始する。すでに接続済みの場合は先に `/video/disconnect` を呼ぶ。異常終了後は明示的に再接続する。
+/// 汎用映像の `mode` は `/video/modes` の候補の一部または全部を指定できる。条件を満たせないときは接続に失敗する。`/video/list` で得た `device` を指定して取得を開始する。すでに接続済みの場合は先に `/video/disconnect` を呼ぶ。異常終了後は明示的に再接続する。
 #[utoipa::path(post, path = "/video/connect", tag = "video", operation_id = "video_connect",
-    request_body(content = ref(schema::<Connect>()),
+    request_body(content = ref(schema::<VideoConnect>()),
         examples(
             ("mock" = (value = json!({"device":"mock"})))
         )),
@@ -64,9 +80,9 @@ async fn video_list(State(s): State<App>, _: Args<Empty>) -> Result<Json<media::
 )]
 async fn video_connect(
     State(s): State<App>,
-    Args(a): Args<Connect>,
+    Args(a): Args<VideoConnect>,
 ) -> Result<Json<media::Status>> {
-    s.media_connect(Kind::Video, a).await.map(Json)
+    s.video_connect(a).await.map(Json)
 }
 
 /// 映像の取得と配信を停止する

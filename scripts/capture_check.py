@@ -127,7 +127,7 @@ class Reader:
             return self.count
 
 
-def exercise(port, devices, record):
+def exercise(port, devices, record, video_mode=None):
     history = {}
     readers = {}
     events = record.setdefault("events", [])
@@ -147,13 +147,23 @@ def exercise(port, devices, record):
 
     def connect(kind):
         device = devices[kind]
-        state = post(port, kind + "/connect", {"device": device})
+        args = {"device": device}
+        if kind == "video" and video_mode is not None:
+            args["mode"] = video_mode
+        state = post(port, kind + "/connect", args)
         assert (
             state["status"] == "connected"
             and state["device"] == device
             and state["error"] is None
         ), state
         fmt = state["format"]
+        if "mode" in args:
+            for field in ("width", "height"):
+                if field in video_mode:
+                    assert fmt[field] == video_mode[field]
+            if "fps" in video_mode:
+                fps = video_mode["fps"]
+                assert abs(fmt["fps"] - fps["numerator"] / fps["denominator"]) < 1e-6
         generations = history.setdefault(kind, [])
         size = check_format(kind, fmt, generations)
         old = generations[-1] if generations else None
@@ -211,7 +221,7 @@ def exercise(port, devices, record):
                     record.setdefault("cleanup_errors", []).append(str(e))
 
 
-def verify(port, record, *, mock_only=False, video=None, audio=None):
+def verify(port, record, *, mock_only=False, video=None, audio=None, video_mode=None):
     if mock_only:
         exercise(port, {"video": "mock", "audio": "mock"}, record)
         return
@@ -243,7 +253,14 @@ def verify(port, record, *, mock_only=False, video=None, audio=None):
         or (video.startswith("ponkan:") and video == audio)
     ):
         raise Incomplete("Expected camera + WASAPI, V4L2 + ALSA or a single Ponkan")
-    exercise(port, devices, record)
+    if not video.startswith("ponkan:"):
+        query = {"device": video}
+        result = post(port, "video/modes", query)
+        assert result["modes"] and result == tool(port, "list_video_modes", query)["structuredContent"]
+        record["modes"] = result["modes"]
+    if video_mode is not None:
+        record["video_mode"] = video_mode
+    exercise(port, devices, record, video_mode)
 
 
 def main():
@@ -255,9 +272,12 @@ def main():
     mode.add_argument("--mock-only", action="store_true")
     mode.add_argument("--video")
     parser.add_argument("--audio")
+    parser.add_argument("--video-mode", type=json.loads, help="Generic camera input mode as JSON")
     args = parser.parse_args()
     if not __debug__ or (args.video is None) != (args.audio is None):
         parser.error("Use --video and --audio together, and run without -O.")
+    if args.video_mode is not None and (not args.video or args.video.startswith("ponkan:")):
+        parser.error("--video-mode requires a generic camera")
     args.out.mkdir(parents=True)
     scope = "mock" if args.mock_only else "listing" if args.list_only else "capture"
     record = {
@@ -285,6 +305,7 @@ def main():
                 record,
                 mock_only=args.mock_only,
                 video=args.video,
+                video_mode=args.video_mode,
                 audio=args.audio,
             )
             assert not post(port, "status")["recording_errors"]

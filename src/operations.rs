@@ -38,6 +38,14 @@ pub struct InputGuard {
 }
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
+pub struct VideoConnect {
+    #[schemars(length(min = 1))]
+    pub device: String,
+    #[schemars(default,with="media::VideoMode",transform=no_null_default)]
+    pub mode: Option<media::VideoMode>,
+}
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 #[schemars(rename = "Device")]
 pub struct Connect {
     #[schemars(length(min = 1))]
@@ -328,6 +336,18 @@ impl Server {
             Kind::Audio => &self.c.audio,
         };
         source.as_deref() == Some("mock")
+    }
+    pub async fn video_modes(&self, a: Connect) -> Result<media::VideoModes> {
+        self.closing
+            .run_until_cancelled(self.media.modes(a.device))
+            .await
+            .ok_or_else(Error::shutting_down)?
+    }
+    pub async fn video_connect(&self, a: VideoConnect) -> Result<media::Status> {
+        if a.device == "mock" {
+            require_mock(self.mock_enabled(Kind::Video))?;
+        }
+        self.media.connect_mode(Kind::Video, a.device, a.mode).await
     }
     pub async fn media_connect(&self, k: Kind, a: Connect) -> Result<media::Status> {
         if a.device == "mock" {
