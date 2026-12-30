@@ -169,6 +169,8 @@ python -B -X utf8 scripts/capture_check.py $exe target/list-switch --list-only
 $video = Read-Host '映像一覧の device'
 $audio = Read-Host '音声一覧の device'
 python -B -X utf8 scripts/capture_check.py $exe target/receive-switch --video $video --audio $audio
+# video/modes の候補に含まれる条件を指定して検証する例
+python -B -X utf8 scripts/capture_check.py $exe target/receive-switch-720 --video $video --audio $audio --video-mode '{"width":1280,"height":720}'
 python -B -X utf8 scripts/capture_check.py $exe target/list-3ds --list-only
 $ponkan = Read-Host '両一覧で確認した同じ Ponkan の device'
 python -B -X utf8 scripts/capture_check.py $exe target/receive-3ds --video $ponkan --audio $ponkan

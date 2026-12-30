@@ -2379,13 +2379,13 @@
           "video"
         ],
         "summary": "映像の取得を開始する",
-        "description": "`/video/list` で得た `device` を指定して取得を開始する。すでに接続済みの場合は先に `/video/disconnect` を呼ぶ。異常終了後は明示的に再接続する。",
+        "description": "汎用映像の `mode` は `/video/modes` の候補の一部または全部を指定できる。条件を満たせないときは接続に失敗する。`/video/list` で得た `device` を指定して取得を開始する。すでに接続済みの場合は先に `/video/disconnect` を呼ぶ。異常終了後は明示的に再接続する。",
         "operationId": "video_connect",
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/Device"
+                "$ref": "#/components/schemas/VideoConnect"
               },
               "examples": {
                 "mock": {
@@ -2809,6 +2809,155 @@
           },
           "405": {
             "$ref": "#/components/responses/method_not_allowed"
+          },
+          "413": {
+            "$ref": "#/components/responses/payload_too_large"
+          },
+          "415": {
+            "$ref": "#/components/responses/unsupported_media_type"
+          },
+          "500": {
+            "$ref": "#/components/responses/internal"
+          },
+          "503": {
+            "description": "`shutting_down` サーバーの終了処理を開始したため、要求を受け付けられません。\n\n`enumeration_timeout` 機器列挙の待機時間が上限を超えました。\n\n`device_error` 機器の状態と診断ログを確認してください。",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "examples": {
+                  "device_error": {
+                    "value": {
+                      "code": "device_error",
+                      "detail": "機器の状態と診断ログを確認してください。",
+                      "status": 503,
+                      "title": "機器の処理に失敗しました",
+                      "type": "urn:iota:device_error"
+                    }
+                  },
+                  "enumeration_timeout": {
+                    "value": {
+                      "code": "enumeration_timeout",
+                      "detail": "機器列挙の待機時間が上限を超えました。",
+                      "status": 503,
+                      "title": "機器列挙の待機時間を超えました",
+                      "type": "urn:iota:enumeration_timeout"
+                    }
+                  },
+                  "shutting_down": {
+                    "value": {
+                      "code": "shutting_down",
+                      "detail": "サーバーの終了処理を開始したため、要求を受け付けられません。",
+                      "status": 503,
+                      "title": "サーバーは終了処理中です",
+                      "type": "urn:iota:shutting_down"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "その他のエラー。未知の code でも HTTP ステータスと詳細を保持する。",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/video/modes": {
+      "post": {
+        "tags": [
+          "video"
+        ],
+        "summary": "未接続の汎用映像機器の入力形式を列挙する",
+        "description": "機器を一時的に開き、解像度・毎秒フレーム数の分数・入力形式名の組を返す。接続時の変換や帯域は保証しない。",
+        "operationId": "video_modes",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Device"
+              },
+              "example": {
+                "device": "v4l2:/dev/video0"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "機器が提示した入力形式の候補。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VideoModes"
+                },
+                "examples": {
+                  "camera": {
+                    "value": {
+                      "modes": [
+                        {
+                          "format": "YUYV",
+                          "fps": {
+                            "denominator": 1001,
+                            "numerator": 60000
+                          },
+                          "height": 1080,
+                          "width": 1920
+                        }
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/invalid_argument"
+          },
+          "403": {
+            "$ref": "#/components/responses/forbidden"
+          },
+          "405": {
+            "$ref": "#/components/responses/method_not_allowed"
+          },
+          "409": {
+            "description": "`already_connected` 別の接続を開始するには先に切断してください。\n\n`device_releasing` 前の取得元を解放中です。状態を確認してください。",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "examples": {
+                  "already_connected": {
+                    "value": {
+                      "code": "already_connected",
+                      "detail": "別の接続を開始するには先に切断してください。",
+                      "status": 409,
+                      "title": "機器は接続済みです",
+                      "type": "urn:iota:already_connected"
+                    }
+                  },
+                  "device_releasing": {
+                    "value": {
+                      "code": "device_releasing",
+                      "detail": "前の取得元を解放中です。状態を確認してください。",
+                      "status": 409,
+                      "title": "機器を解放中です",
+                      "type": "urn:iota:device_releasing"
+                    }
+                  }
+                }
+              }
+            }
           },
           "413": {
             "$ref": "#/components/responses/payload_too_large"
@@ -3465,6 +3614,26 @@
         "additionalProperties": false,
         "type": "object"
       },
+      "FrameRate": {
+        "additionalProperties": false,
+        "properties": {
+          "denominator": {
+            "format": "uint32",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "numerator": {
+            "format": "uint32",
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "numerator",
+          "denominator"
+        ],
+        "type": "object"
+      },
       "Full": {
         "additionalProperties": false,
         "properties": {
@@ -3967,6 +4136,33 @@
           "failed"
         ],
         "type": "string"
+      },
+      "NativeMode": {
+        "properties": {
+          "format": {
+            "type": "string"
+          },
+          "fps": {
+            "$ref": "#/components/schemas/FrameRate"
+          },
+          "height": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "width": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "width",
+          "height",
+          "fps",
+          "format"
+        ],
+        "type": "object"
       },
       "Observe": {
         "additionalProperties": false,
@@ -4722,6 +4918,58 @@
           "height",
           "fps",
           "pixel_format"
+        ],
+        "type": "object"
+      },
+      "VideoConnect": {
+        "additionalProperties": false,
+        "properties": {
+          "device": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "mode": {
+            "$ref": "#/components/schemas/VideoMode"
+          }
+        },
+        "required": [
+          "device"
+        ],
+        "type": "object"
+      },
+      "VideoMode": {
+        "additionalProperties": false,
+        "properties": {
+          "format": {
+            "type": "string"
+          },
+          "fps": {
+            "$ref": "#/components/schemas/FrameRate"
+          },
+          "height": {
+            "format": "uint32",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "width": {
+            "format": "uint32",
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "VideoModes": {
+        "properties": {
+          "modes": {
+            "items": {
+              "$ref": "#/components/schemas/NativeMode"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "modes"
         ],
         "type": "object"
       },

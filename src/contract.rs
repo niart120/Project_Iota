@@ -127,6 +127,8 @@ fn schemas() -> BTreeMap<String, Value> {
             g.subschema_for::<operations::Empty>();
             g.subschema_for::<operations::InputGuard>();
             g.subschema_for::<operations::Connect>();
+            g.subschema_for::<operations::VideoConnect>();
+            g.subschema_for::<media::VideoModes>();
             g.subschema_for::<operations::Poll>();
             g.subschema_for::<operations::Cancel>();
             g.subschema_for::<api::FrameRequest>();

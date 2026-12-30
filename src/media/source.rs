@@ -135,6 +135,7 @@ impl Source {
 pub(super) struct Sink {
     pub(super) source: Arc<Source>,
     pub(super) kind: Kind,
+    pub(super) mode: VideoMode,
     done: watch::Sender<Option<WorkerExit>>,
 }
 impl Sink {
@@ -153,7 +154,12 @@ impl Sink {
             log,
             done: rx,
         });
-        Self { source, kind, done }
+        Self {
+            source,
+            kind,
+            done,
+            mode: VideoMode::default(),
+        }
     }
 
     pub(super) fn spawn(self, media: &Media) {

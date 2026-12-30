@@ -1,5 +1,5 @@
 //! Media Foundation の非同期 Source Reader。未着のフレームを待たずに切断できる。
-use super::{Device, Format, Sink, win};
+use super::{Device, Format, Sink, VideoMode, modes::NativeMode, win};
 use bytes::Bytes;
 use std::{
     sync::{
@@ -105,7 +105,7 @@ struct Layout {
     stride: i32,
 }
 
-fn dimensions(t: &IMFMediaType) -> WinResult<(u32, u32, f64)> {
+fn dimensions(t: &IMFMediaType) -> WinResult<(u32, u32, u32, u32)> {
     // SAFETY: 読み取り専用の属性値。上位・下位 32 ビット組の数値として読む。
     unsafe {
         let size = t.GetUINT64(&MF_MT_FRAME_SIZE)?;
@@ -124,7 +124,7 @@ fn dimensions(t: &IMFMediaType) -> WinResult<(u32, u32, f64)> {
         {
             return Err(error("画像寸法またはフレームレートが無効です"));
         }
-        Ok((w, h, f64::from(n) / f64::from(d)))
+        Ok((w, h, n, d))
     }
 }
 
@@ -135,7 +135,8 @@ fn layout(reader: &IMFSourceReader) -> WinResult<Layout> {
         if current.GetGUID(&MF_MT_SUBTYPE)? != MFVideoFormat_RGB32 {
             return Err(error("RGB32 に変換できません"));
         }
-        let (width, height, fps) = dimensions(&current)?;
+        let (width, height, n, d) = dimensions(&current)?;
+        let fps = f64::from(n) / f64::from(d);
         let stride = match current.GetUINT32(&MF_MT_DEFAULT_STRIDE) {
             Ok(s) => s as i32,
             Err(_) => MFGetStrideForBitmapInfoHeader(MFVideoFormat_RGB32.data1, width)?,
@@ -149,24 +150,80 @@ fn layout(reader: &IMFSourceReader) -> WinResult<Layout> {
     }
 }
 
-fn configure(reader: &IMFSourceReader) -> WinResult<Layout> {
-    let ex: IMFSourceReaderEx = reader.cast()?;
-    // SAFETY: この reader から列挙したネイティブ形式を同じ映像ストリームに設定する。
+#[allow(non_upper_case_globals)] // Windows SDK の GUID 定数名。
+fn format_name(id: GUID) -> String {
+    match id {
+        MFVideoFormat_YUY2 => "YUYV".into(),
+        MFVideoFormat_NV12 => "NV12".into(),
+        MFVideoFormat_MJPG => "MJPEG".into(),
+        // Media Foundation の RGB24 はメモリ上では B,G,R の順。
+        MFVideoFormat_RGB24 => "BGR24".into(),
+        MFVideoFormat_RGB32 => "BGRX32".into(),
+        _ => {
+            let code = id.data1.to_le_bytes();
+            if code.iter().all(u8::is_ascii_graphic) {
+                String::from_utf8_lossy(&code).into_owned()
+            } else {
+                format!("{id:?}")
+            }
+        }
+    }
+}
+
+fn native_types(reader: &IMFSourceReader) -> WinResult<Vec<(NativeMode, IMFMediaType)>> {
+    let mut candidates = Vec::new();
+    // SAFETY: reader が返すネイティブ型から属性を読み取る。ストリームの設定は変更しない。
     unsafe {
-        let mut candidates = Vec::new();
         for i in 0.. {
             let t = match reader.GetNativeMediaType(VIDEO, i) {
                 Ok(t) => t,
                 Err(e) if e.code() == MF_E_NO_MORE_TYPES => break,
                 Err(e) => return Err(e),
             };
-            if let Ok((w, h, fps)) = dimensions(&t) {
-                let distance = w.abs_diff(1920) + h.abs_diff(1080);
-                let rate = (fps - 60.).abs();
-                candidates.push(((distance, (rate * 1000.) as u64), t));
+            if let Ok((w, h, n, d)) = dimensions(&t)
+                && let Ok(id) = t.GetGUID(&MF_MT_SUBTYPE)
+                && let Some(mode) = NativeMode::new(w, h, n, d, format_name(id))
+            {
+                candidates.push((mode, t));
             }
         }
-        candidates.sort_by_key(|(key, _)| *key);
+    }
+    Ok(candidates)
+}
+
+pub(super) fn modes(device: &str) -> super::modes::Scan {
+    with_devices(|all| {
+        let d = all
+            .iter()
+            .find(|d| id(d).is_ok_and(|v| v == device))
+            .ok_or_else(|| error("映像デバイスが見つかりません"))?;
+        // SAFETY: 列挙専用の同期 reader を破棄してから同じスレッドで機器を解放する。
+        unsafe {
+            let source: IMFMediaSource = d.ActivateObject()?;
+            win::with_cleanup(
+                "IMFActivate::ShutdownObject",
+                || d.ShutdownObject(),
+                || {
+                    let attrs = attributes()?;
+                    attrs.SetUINT32(&MF_SOURCE_READER_DISCONNECT_MEDIASOURCE_ON_SHUTDOWN, 1)?;
+                    let reader = MFCreateSourceReaderFromMediaSource(&source, &attrs)?;
+                    Ok(native_types(&reader)?
+                        .into_iter()
+                        .map(|(mode, _)| mode)
+                        .collect())
+                },
+            )
+        }
+    })
+}
+
+fn configure(reader: &IMFSourceReader, filter: &VideoMode) -> WinResult<Layout> {
+    let ex: IMFSourceReaderEx = reader.cast()?;
+    let mut candidates = native_types(reader)?;
+    candidates.retain(|(mode, _)| filter.matches(mode));
+    candidates.sort_by_key(|(mode, _)| mode.rank());
+    // SAFETY: この reader から列挙したネイティブ形式を同じ映像ストリームに設定する。
+    unsafe {
         let rgb = MFCreateMediaType()?;
         rgb.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)?;
         rgb.SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_RGB32)?;
@@ -446,7 +503,7 @@ fn capture(source: &IMFMediaSource, sink: &Sink, events: &ReaderEvents) -> WinRe
         // ActivateObject を呼んだ側が ShutdownObject で終了する。Reader には委ねない。
         attrs.SetUINT32(&MF_SOURCE_READER_DISCONNECT_MEDIASOURCE_ON_SHUTDOWN, 1)?;
         let reader = MFCreateSourceReaderFromMediaSource(source, &attrs)?;
-        let info = configure(&reader)?;
+        let info = configure(&reader, &sink.mode)?;
         let _ = events.callback.shape.set(info);
         sink.open(Format::Video {
             width: info.width,

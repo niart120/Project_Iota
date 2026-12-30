@@ -594,10 +594,59 @@
       "openWorldHint": true,
       "readOnlyHint": false
     },
-    "description": "未接続の系統を接続し、kind と接続状態を返す。入力は接続直後に全解除フレームを送信するため、確認済みの port と protocol のみ指定する。baud_rate 省略時は 3ds が 115200、他は 9600。映像・音声は list_devices の device を渡す。模擬機器は起動設定で許可された場合のみ device に mock を指定する。例: {\"kind\":\"input\",\"port\":\"COM8\",\"protocol\":\"ch552\"}、{\"kind\":\"video\",\"device\":\"mock\"}。例のポートを推測で使わない。接続先を変える場合は先に disconnect_device を使う。",
+    "description": "汎用映像では list_video_modes の候補から mode の全項目または一部を指定できる。未接続の系統を接続し、kind と接続状態を返す。入力は接続直後に全解除フレームを送信するため、確認済みの port と protocol のみ指定する。baud_rate 省略時は 3ds が 115200、他は 9600。映像・音声は list_devices の device を渡す。模擬機器は起動設定で許可された場合のみ device に mock を指定する。例: {\"kind\":\"input\",\"port\":\"COM8\",\"protocol\":\"ch552\"}、{\"kind\":\"video\",\"device\":\"mock\"}。例のポートを推測で使わない。接続先を変える場合は先に disconnect_device を使う。",
     "inputSchema": {
+      "$defs": {
+        "FrameRate": {
+          "additionalProperties": false,
+          "properties": {
+            "denominator": {
+              "format": "uint32",
+              "minimum": 1,
+              "type": "integer"
+            },
+            "numerator": {
+              "format": "uint32",
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "numerator",
+            "denominator"
+          ],
+          "type": "object"
+        },
+        "VideoMode": {
+          "additionalProperties": false,
+          "properties": {
+            "format": {
+              "type": "string"
+            },
+            "fps": {
+              "$ref": "#/$defs/FrameRate"
+            },
+            "height": {
+              "format": "uint32",
+              "minimum": 1,
+              "type": "integer"
+            },
+            "width": {
+              "format": "uint32",
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          "type": "object"
+        }
+      },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
+      "if": {
+        "required": [
+          "mode"
+        ]
+      },
       "not": {
         "anyOf": [
           {
@@ -751,13 +800,15 @@
         {
           "properties": {
             "device": {
-              "description": "機器一覧の取得結果に含まれる device 識別子をそのまま指定する。",
               "minLength": 1,
               "type": "string"
             },
             "kind": {
               "const": "video",
               "type": "string"
+            },
+            "mode": {
+              "$ref": "#/$defs/VideoMode"
             }
           },
           "required": [
@@ -809,6 +860,9 @@
           ],
           "type": "string"
         },
+        "mode": {
+          "$ref": "#/$defs/VideoMode"
+        },
         "port": {
           "description": "Windows の COM1～COM65535 または Linux の USB シリアルポート。",
           "not": {
@@ -829,6 +883,13 @@
       "required": [
         "kind"
       ],
+      "then": {
+        "properties": {
+          "kind": {
+            "const": "video"
+          }
+        }
+      },
       "type": "object"
     },
     "name": "connect_device",
@@ -2590,6 +2651,95 @@
           ],
           "type": "object"
         }
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true,
+      "readOnlyHint": true
+    },
+    "description": "未接続の汎用映像機器を一時的に開き、接続時の mode に使える候補を返す。device は list_devices の値。mock と Ponkan は対象外。",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "device": {
+          "description": "機器一覧の取得結果に含まれる device 識別子をそのまま指定する。",
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "device"
+      ],
+      "type": "object"
+    },
+    "name": "list_video_modes",
+    "outputSchema": {
+      "$defs": {
+        "FrameRate": {
+          "additionalProperties": false,
+          "properties": {
+            "denominator": {
+              "format": "uint32",
+              "minimum": 1,
+              "type": "integer"
+            },
+            "numerator": {
+              "format": "uint32",
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "numerator",
+            "denominator"
+          ],
+          "type": "object"
+        },
+        "NativeMode": {
+          "properties": {
+            "format": {
+              "type": "string"
+            },
+            "fps": {
+              "$ref": "#/$defs/FrameRate"
+            },
+            "height": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "width": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "width",
+            "height",
+            "fps",
+            "format"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "modes": {
+          "items": {
+            "$ref": "#/$defs/NativeMode"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "modes"
       ],
       "type": "object"
     }

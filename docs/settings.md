@@ -25,6 +25,7 @@ UTF-8 の TOML ファイルを `--config` で指定します。設定は起動�
 |---|---:|---|
 | `port` | `10740` | `1`～`65,535`。`127.0.0.1` の待受ポート。使用中なら起動エラー（終了コード `1`） |
 | `input` | 未接続 | `方式:ポート[:速度]` または `"mock"`（[機器の列挙と接続](input.md#機器の列挙と接続)） |
+| `video_mode` | 自動 | 汎用映像の[入力形式の条件](media.md#汎用映像の入力形式)。例は `{ width = 1280, height = 720, format = "YUYV" }` |
 | `video` | 未接続 | `video/list` の `device` または `"mock"`（[映像・音声と Ponkan](media.md)） |
 | `audio` | 未接続 | `audio/list` の `device` または `"mock"`（[映像・音声と Ponkan](media.md)） |
 | `mock_width`、`mock_height` | `1920`、`1080` | 各辺 `16`～`8,192` px（模擬映像の解像度） |

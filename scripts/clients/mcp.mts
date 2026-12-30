@@ -34,7 +34,7 @@ try {
   }));
   // listTools で SDK が出力の検証器を準備する。実機列挙は行わない。
   const { tools } = await client.listTools();
-  assert.equal(tools.length, 12);
+  assert(tools.some(t => t.name === "list_video_modes"));
   for (const t of tools) {
     assert.equal(!!t.outputSchema, !["observe", "act_and_observe"].includes(t.name), t.name);
   }

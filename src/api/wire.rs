@@ -194,6 +194,17 @@ impl IntoResponses for MediaConnect {
         ])
     }
 }
+pub(super) struct Modes;
+impl IntoResponses for Modes {
+    fn responses() -> Responses {
+        problems(&[
+            EnumerationTimeout,
+            DeviceError,
+            AlreadyConnected,
+            DeviceReleasing,
+        ])
+    }
+}
 pub(super) struct Enumerate;
 impl IntoResponses for Enumerate {
     fn responses() -> Responses {

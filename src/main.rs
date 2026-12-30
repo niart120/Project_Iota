@@ -205,7 +205,11 @@ async fn connect(s: &Server) {
         s.log.error(format_args!("input: {}", e.detail))
     }
     s.media
-        .connect_configured(s.c.video.as_deref(), s.c.audio.as_deref())
+        .connect_configured(
+            s.c.video.as_deref(),
+            s.c.audio.as_deref(),
+            s.c.video_mode.clone(),
+        )
         .await;
 }
 

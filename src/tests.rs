@@ -20,6 +20,24 @@ fn default_port_with_no_config_or_omitted_port() {
     );
 }
 
+#[test]
+fn configured_video_mode_requires_generic_video() {
+    let config = tempfile::NamedTempFile::new().unwrap();
+    let read = |s: &str| {
+        std::fs::write(config.path(), s).unwrap();
+        Config::load(Some(config.path().to_owned()))
+    };
+    for s in [
+        "video_mode = { width = 640 }",
+        "video = 'mock'\nvideo_mode = { height = 480 }",
+        "video_mode = { fps = { numerator = 1, denominator = 0 } }",
+    ] {
+        assert!(read(s).is_err());
+    }
+    #[cfg(windows)]
+    assert!(read("video='camera:test'\nvideo_mode = { format = 'YUYV', fps = {numerator=60000,denominator=1001} }").is_ok());
+}
+
 #[track_caller]
 pub(crate) fn run_dir(root: &tempfile::TempDir) -> std::path::PathBuf {
     let mut entries = std::fs::read_dir(root).unwrap();
@@ -180,7 +198,7 @@ async fn mcp_tool_policies_and_unknown_arguments() {
         }
         let read_only = matches!(
             name,
-            "observe" | "poll" | "status" | "clock" | "list_devices"
+            "observe" | "poll" | "status" | "clock" | "list_devices" | "list_video_modes"
         );
         assert_eq!(tool["annotations"]["readOnlyHint"], read_only, "{name}");
         assert_eq!(tool["annotations"]["destructiveHint"], !read_only, "{name}");
