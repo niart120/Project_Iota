@@ -45,3 +45,6 @@ jobs:
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - name: Tests
         run: cargo test --locked --workspace
+      - name: Release script tests
+        if: runner.os == 'Windows'
+        run: pwsh -NoProfile -File .github/scripts/test-release.ps1

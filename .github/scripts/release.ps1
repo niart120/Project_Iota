@@ -9,7 +9,10 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
-if ($Tag -cnotmatch '^v[0-9]+\.[0-9]+\.[0-9]+$') { throw "Expected a stable version: $Tag" }
+if ($Tag -cnotmatch '^v[0-9]+\.[0-9]+\.[0-9]+(?<preview>-(alpha|beta|rc)\.[1-9][0-9]*)?\z') {
+    throw "Unsupported release tag: $Tag"
+}
+$prerelease = [bool]$Matches.preview
 
 function Get-IotaAssets {
     $entries = @(Get-ChildItem -LiteralPath $Directory -Force)
@@ -58,12 +61,14 @@ $files = @(Get-IotaAssets)
 $paths = $files.FullName
 $notice = "Linux の実機 I/O は Experimental です。動作環境と機器のアクセス権は同梱 README.md を参照してください。"
 if ($env:RELEASE_NOTICE) { $notice = "$env:RELEASE_NOTICE`n`n$notice" }
+$options = @()
+if ($prerelease) { $options = @('--prerelease', '--latest=false') }
 gh release create $Tag --repo $repo --target $env:GITHUB_SHA --title "IOTA $Tag" `
-    --generate-notes "--notes=$notice" @paths
+    --generate-notes "--notes=$notice" @options @paths
 
 $release = gh api "repos/$repo/releases/tags/$Tag" | ConvertFrom-Json
 $commit = gh api "repos/$repo/commits/refs/tags/$Tag" --jq .sha
-if ($release.draft -or $release.prerelease -or $release.tag_name -cne $Tag -or
+if ($release.draft -or $release.prerelease -ne $prerelease -or $release.tag_name -cne $Tag -or
     $commit -cne $env:GITHUB_SHA -or $release.assets.Count -ne $files.Count) {
     throw "Check published release, tag and assets: $($release.html_url)"
 }
@@ -75,3 +80,4 @@ foreach ($file in $files) {
     }
 }
 "[Release $Tag]($($release.html_url))" >> $env:GITHUB_STEP_SUMMARY
+"stable=$((!$prerelease).ToString().ToLowerInvariant())" >> $env:GITHUB_OUTPUT
