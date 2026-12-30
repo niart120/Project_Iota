@@ -5,7 +5,6 @@ use std::num::NonZeroU32;
 #[derive(Clone, Copy, Debug, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "lowercase")]
 #[schemars(inline)]
-#[cfg_attr(target_os = "linux", allow(dead_code))]
 pub(super) enum SampleFormat {
     U8,
     S16Le,

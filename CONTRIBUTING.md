@@ -62,7 +62,7 @@ cargo soak $zip target/preflight 150 --regression
 
 ### Linux の配布候補の作成と検査
 
-ビルド対象と同じ CPU の環境で、Rust stable、C リンカー、GNU binutils の `readelf` を使います。次の例では空の出力先に Linux x86_64 または Arm64 用の tar.gz と SHA-256 を生成します。実行ファイルが glibc 2.35 より新しいシンボルを要求すると梱包・検査に失敗します。
+ビルド対象と同じ CPU の環境で、Rust stable、C リンカー、pkg-config、ALSA 開発ファイル（Ubuntu では `sudo apt install build-essential pkg-config libasound2-dev`）、GNU binutils の `readelf` を使います。次の例では空の出力先に Linux x86_64 または Arm64 用の tar.gz と SHA-256 を生成します。実行ファイルが glibc 2.35 より新しいシンボルを要求すると梱包・検査に失敗します。
 
 ```bash
 cargo xtask package target/candidate
