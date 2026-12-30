@@ -1,5 +1,5 @@
 //! 機器を所有するスレッドと、再接続をまたがない配信・観測。
-#[cfg(windows)]
+#[cfg_attr(target_os = "linux", path = "media/v4l2.rs")]
 mod camera;
 mod mock;
 mod modes;
@@ -157,12 +157,11 @@ pub fn valid_device(kind: Kind, device: &str) -> bool {
         return true;
     }
     match kind {
-        #[cfg(windows)]
         Kind::Video => camera::valid_device(device),
         #[cfg(windows)]
         Kind::Audio => wasapi::valid_device(device),
         #[cfg(target_os = "linux")]
-        _ => false,
+        Kind::Audio => false,
     }
 }
 
@@ -349,6 +348,10 @@ impl Media {
         let scan = self.ponkan_scan.clone();
         let rx = self.subscribe_listing(kind, move || {
             let mut devices = Devices::default();
+            #[cfg(target_os = "linux")]
+            if kind == Kind::Video {
+                devices.append("v4l2", camera::list());
+            }
             #[cfg(windows)]
             match kind {
                 Kind::Video => devices.append("camera", camera::list()),

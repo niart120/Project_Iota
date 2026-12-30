@@ -243,7 +243,9 @@ impl Sink {
                 #[cfg(windows)]
                 Kind::Audio => wasapi::run(device, self),
                 #[cfg(target_os = "linux")]
-                _ => Err("未対応の取得元です".into()),
+                Kind::Video => camera::run(device, self),
+                #[cfg(target_os = "linux")]
+                Kind::Audio => Err("未対応の取得元です".into()),
             }
         }
     }

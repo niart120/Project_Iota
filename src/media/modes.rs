@@ -53,7 +53,6 @@ pub struct VideoModes {
     pub modes: Vec<NativeMode>,
 }
 
-#[cfg_attr(target_os = "linux", allow(dead_code))]
 impl NativeMode {
     pub fn new(width: u32, height: u32, n: u32, d: u32, format: String) -> Option<Self> {
         if width.checked_mul(height)?.checked_mul(4)? == 0 {
@@ -79,7 +78,6 @@ impl NativeMode {
 }
 
 impl VideoMode {
-    #[cfg_attr(target_os = "linux", allow(dead_code))]
     pub fn matches(&self, m: &NativeMode) -> bool {
         self.width.is_none_or(|w| w.get() == m.width)
             && self.height.is_none_or(|h| h.get() == m.height)
@@ -129,18 +127,10 @@ impl Media {
                 *scan = Listing::default();
                 target.clone_from(&device);
             }
-            scan.subscribe(move || {
-                #[cfg(windows)]
-                {
-                    camera::modes(&device)
-                }
-                #[cfg(target_os = "linux")]
-                {
-                    let _ = device;
-                    Err("未対応の取得元です".into())
-                }
-            })
-            .map_err(|e| Error::internal(&self.log, "映像形式の列挙を開始できませんでした", e))?
+            scan.subscribe(move || camera::modes(&device))
+                .map_err(|e| {
+                    Error::internal(&self.log, "映像形式の列挙を開始できませんでした", e)
+                })?
         };
         let mut modes = crate::listing::wait(rx, self.timeout_us, &self.log)
             .await?
