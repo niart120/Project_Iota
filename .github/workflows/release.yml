@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       publish:
-        description: Publish the three verified archives and checksums as a stable release
+        description: Publish verified archives and checksums (release type follows Cargo.toml)
         type: boolean
         default: false
       expected_sha:
@@ -110,6 +110,8 @@ jobs:
   publish:
     needs: [product, candidate]
     if: inputs.publish
+    outputs:
+      stable: ${{ steps.release.outputs.stable }}
     permissions:
       contents: write
     runs-on: windows-2025
@@ -123,6 +125,7 @@ jobs:
           merge-multiple: true
           path: dist
       - name: Publish and verify release
+        id: release
         env:
           GH_TOKEN: ${{ github.token }}
           EXPECTED_SHA: ${{ inputs.expected_sha }}
@@ -133,7 +136,7 @@ jobs:
   reference:
     # GITHUB_TOKEN で公開した release は docs.yml の published を発火しない。
     needs: [product, publish]
-    if: inputs.publish
+    if: needs.publish.outputs.stable == 'true'
     runs-on: ubuntu-latest
     permissions:
       actions: write
