@@ -45,7 +45,7 @@ npm --prefix scripts/docs ci
 npm --prefix scripts/docs run build
 ```
 
-## 配布 ZIP の作成・検査と模擬負荷試験
+## 配布物の作成・検査と模擬負荷試験
 
 ```powershell
 # 配布 ZIP とチェックサムの作成。既定の出力先は dist/
@@ -74,11 +74,11 @@ cargo soak target/candidate/iota-*-linux-*.tar.gz target/preflight 150
 
 ### `cargo xtask package`
 
-製品を release ビルドし、`dist/` 配下に `iota-v<version>-windows-x64.zip` と `.zip.sha256` を作成します。ファイル名のバージョンはルート `Cargo.toml` の `iota-gameio` に従います。どちらかのファイルがすでにある場合は上書きせず終了するため、同じバージョンを再梱包するときは `cargo xtask package target/candidate` のように別の出力先を指定してください。
+製品を release ビルドし、`dist/` 配下に OS・CPU に応じた配布物（Windows は `iota-v<version>-windows-x64.zip`、Linux は `iota-v<version>-linux-x64.tar.gz` または `iota-v<version>-linux-arm64.tar.gz`）と `.sha256` を作成します。ファイル名のバージョンはルート `Cargo.toml` の `iota-gameio` に従います。どちらかのファイルがすでにある場合は上書きせず終了するため、同じバージョンを再梱包するときは `cargo xtask package target/candidate` のように別の出力先を指定してください。
 
 ### `cargo xtask verify`
 
-指定した配布物の実行ファイル を一時ディレクトリに展開して実行し、模擬機器を使って HTTP API と MCP の基本動作を検証します。自分で作成した信頼できる配布物と、その隣の `.sha256` を使用してください。既定ポート `10740` と設定例のポートを空けます。Windows では`Ctrl+Break` を送れる Windows コンソールから実行します。実機の列挙・接続は行いません。検査範囲と追加試験の選び方は [配布時の検証](docs/acceptance-plan.md#完成後の配布時の検証) を参照してください。
+指定した配布物の実行ファイルを一時ディレクトリに展開して実行し、模擬機器を使って HTTP API と MCP の基本動作を検証します。自分で作成した信頼できる配布物と、その隣の `.sha256` を使用してください。既定ポート `10740` と設定例のポートを空けます。Windows では `Ctrl+Break` を送れる Windows コンソールから実行します。実機の列挙・接続は行いません。検査範囲と追加試験の選び方は [配布時の検証](docs/acceptance-plan.md#完成後の配布時の検証) を参照してください。
 
 ### `cargo soak`
 
