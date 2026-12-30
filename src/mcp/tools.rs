@@ -69,7 +69,7 @@ struct ConnectDevice {
 }
 const COMMANDS: &str = r#"commands の規則:
 - 各行は patch（差分）か replace（全置換）の一方を指定する。例（A を 100 ms 押す）: {"commands":[{"patch":{"press":["A"]},"hold_us":100000}]}。同時押しで保持時間が同じなら 1 つの press にまとめ、保持時間が違う場合は同時刻の別行にする。{"replace":{}} は全解除だが未実行の予約は残る。
-- 時刻・時間は小数点・指数・-0 を使わない整数マイクロ秒。列全体で相対時刻指定か絶対時刻指定のどちらか一方に統一する。相対時刻指定の offset_us は前の命令からの待ち時間ではなく開始予定時刻からの経過時間、絶対時刻指定の at_us は clock と同じ QPC 時刻を使う。すでに予定時刻を過ぎている命令は、送信順に従って速やかに送信する。
+- 時刻・時間は小数点・指数・-0 を使わない整数マイクロ秒。列全体で相対時刻指定か絶対時刻指定のどちらか一方に統一する。相対時刻指定の offset_us は前の命令からの待ち時間ではなく開始予定時刻からの経過時間、絶対時刻指定の at_us は clock と同じサーバー時刻を使う。すでに予定時刻を過ぎている命令は、送信順に従って速やかに送信する。
 - hold_us を指定すると、その行の予定時刻に hold_us を加えた時刻に自動解除を予約する。押下するボタン、中心以外の方向キー・スティック、接触中のタッチ（[0, 0] を含む）をまとめて解除する。解除だけの行には指定できない。途中で同じ入力を押し直しても先に登録した解除予約は残り、送信が遅れても後続の予定時刻は変わらない。省略時は別命令や stop で上書き・解除されるまで保持する。sent と total は自動解除を含む基本命令数。
 - 対応ボタンとタッチ可否は status の input.capabilities で確認する。未対応の指定は送信前に列全体を拒否する。command_limit_exceeded は自動解除を含めて列を短くし、queue_full は予約の空きを待って予定時刻を見直す。"#;
 
@@ -84,7 +84,7 @@ impl Iota {
         Ok(Json(self.app.status().await?))
     }
 
-    /// 入力せずに最新の画面を PNG で取得する。成功時は画像だけを返す。寸法と時刻は小数点・指数・-0 を使わない整数で指定する。前回と同じ画像が返ることもある。新しい画像を最大 1 秒待つには after_us を省いて wait_us に 1000000 を指定する（要求時刻より後の画像が届き次第返す）。after_us を指定するとその QPC 時刻より後の画像を待ち、wait_us 省略時は limits.max_wait_us まで待つ。両方省略すると最新画像を即時返し、wait_us が 0 なら即時判定する。寸法は省略した辺だけ status の mcp の既定値を使うため、大きく撮るには max_width と max_height を両方指定する。入力反映は保証しないため、画面が変わらなければ再入力の前に再観測する。
+    /// 入力せずに最新の画面を PNG で取得する。成功時は画像だけを返す。寸法と時刻は小数点・指数・-0 を使わない整数で指定する。前回と同じ画像が返ることもある。新しい画像を最大 1 秒待つには after_us を省いて wait_us に 1000000 を指定する（要求時刻より後の画像が届き次第返す）。after_us を指定するとそのサーバー時刻より後の画像を待ち、wait_us 省略時は limits.max_wait_us まで待つ。両方省略すると最新画像を即時返し、wait_us が 0 なら即時判定する。寸法は省略した辺だけ status の mcp の既定値を使うため、大きく撮るには max_width と max_height を両方指定する。入力反映は保証しないため、画面が変わらなければ再入力の前に再観測する。
     #[tool(
         input_schema = schema::input::<schema::ObserveImage>(),
         annotations(read_only_hint = true, destructive_hint = false, idempotent_hint = true, open_world_hint = true)
@@ -180,7 +180,7 @@ impl Iota {
         self.app.stop(guard).await.map(input_reply)
     }
 
-    /// この PC の単調増加時計 QPC の現在値 now_us を整数マイクロ秒で返す。start_us・at_us・after_us と同じ基準を使い、現実の日時とは関係しない。
+    /// この PC の単調増加時計の現在値 now_us を整数マイクロ秒で返す。start_us・at_us・after_us と同じ基準を使い、現実の日時とは関係しない。
     #[tool(
         input_schema = schema::input::<Empty>(),
         annotations(read_only_hint = true, destructive_hint = false, idempotent_hint = true, open_world_hint = false)

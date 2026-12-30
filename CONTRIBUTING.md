@@ -26,7 +26,7 @@ cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo test --locked
 ```
 
-`main` 宛てのプルリクエストでは、[CI](.github/workflows/ci.yml) が Windows x64 で上記の書式・静的解析・テストを自動実行します。配布物の生成・検査と模擬負荷試験は別途実行します。
+`main` 宛てのプルリクエストでは、[CI](.github/workflows/ci.yml) が Windows x64 と Linux x86_64 / Arm64 で書式・静的解析・テストを自動実行します。Linux で本体を検査するには `cargo clippy --locked -p iota-gameio --all-targets -- -D warnings` と `cargo test --locked` を実行します。配布物の生成・検査と模擬負荷試験は別途実行します。
 
 ## 契約定義と API リファレンスの更新
 

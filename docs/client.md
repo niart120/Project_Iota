@@ -170,7 +170,7 @@ finally:
 
 ### 時計と静止画待機
 
-時刻には同一 PC の QPC 値を周波数で割り、マイクロ秒に切り捨てた整数を使います（日時ではありません）。操作列の時刻指定と競合規則は [入力 API と送信規則](input.md) を参照してください。
+`status` の `os`（`windows` / `linux`）と `arch`（`x86_64` / `aarch64`）で実行環境を確認できます。時刻は Windows で QPC、Linux で CLOCK_MONOTONIC の値をマイクロ秒に切り捨てた整数です。Windows と WSL2 の間では時計の原点を共有しないため、接続先の `clock` で得た `now_us` を基準にします。操作列の時刻指定と競合規則は [入力 API と送信規則](input.md) を参照してください。
 
 静止画待機（HTTP `video/observe`・MCP `observe` 共通）の挙動は次のとおりです。
 
@@ -245,7 +245,7 @@ with urlopen(req) as res:
 | 機器・入力・上限の確認 | `status({})`。すでに接続済みなら列挙や再接続は不要 |
 | 未接続機器の探索 | `list_devices({"kind": "input"})`（`kind` は `input` / `video` / `audio`）。COM ポートから通信方式は判定不可 |
 | 接続・切断 | `connect_device` に `kind` と各接続引数を渡します（例: `{"kind": "video", "device": "mock"}`）。入力は接続時に全解除フレームを送信します。切替時は先に `disconnect_device({"kind": "video"})` を呼びます |
-| 時計の取得 | `clock({})`。QPC の現在値 `now_us`（µs）を取得します |
+| 時計の取得 | `clock({})`。サーバーの単調増加時計の現在値 `now_us`（µs）を取得します |
 | 画面の確認 | `observe({})`。新しい画像を待つなら `observe({"wait_us": 1000000})` を使います |
 | 短い操作と撮影 | `act_and_observe` に `commands` を送ります。押下を残さない場合は `hold_us` を指定します。操作終了時の暗黙の全解除はありません |
 | 長い操作・個別取消 | `dispatch` で `request_id` を受け、`poll` で確認します。`wait_us` を省略すると即時応答し、画像は応答時点のものが返ります |

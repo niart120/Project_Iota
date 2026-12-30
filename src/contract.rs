@@ -30,7 +30,7 @@ use utoipa::{
 - エラーは `application/problem+json` の `code` で判定する。掲載例にないエラーや入力終了理由もあり得る。実行状況が不明な入力を自動再送しない。"#),
     servers((url="http://127.0.0.1:{port}/api/v1", variables(("port"=(default="10740"))))),
     tags(
-        (name="server",description="サーバーの起動状態と QPC 時計"),
+        (name="server",description="サーバーの起動状態と単調増加時計"),
         (name="input",description="入力機器の接続と操作列の予約"),
         (name="video",description="映像の取得元、静止画取得と連続配信"),
         (name="audio",description="音声の取得元と PCM 連続配信")
@@ -194,7 +194,7 @@ fn document() -> Document {
         ),
         (
             "At-Us",
-            "画像の取得時刻（QPC、マイクロ秒）。",
+            "画像の取得時刻（サーバー時計、マイクロ秒）。",
             format!("{}/properties/now_us", api::schema::<operations::Clock>()),
         ),
         (

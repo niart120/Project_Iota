@@ -149,7 +149,7 @@ pub struct Observe {
     /// この観測の上限高さ（ピクセル）。省略した場合は元画像の高さを上限とする。指定された幅と高さの上限に収まるよう、縦横比を保って縮小し、拡大しない。
     pub max_height: Option<u32>,
     #[schemars(with="i64",default,transform=crate::operations::no_null_default,range(min=0,max=i64::MAX))]
-    /// 取得時刻がこの QPC 時刻（マイクロ秒）を厳密に超える画像を待つ。
+    /// 取得時刻がこのサーバー時刻（マイクロ秒）を厳密に超える画像を待つ。
     pub after_us: Option<i64>,
     #[schemars(with="i64",default,transform=crate::operations::no_null_default,range(min=0,max=i64::MAX))]
     /// 最大待機時間（マイクロ秒）。上限は limits.max_wait_us。0 は待たずに判定する。after_us を省略して 1 以上を指定すると要求時刻より後の画像を待つ。after_us 指定時に省略すると limits.max_wait_us を使う。
@@ -176,16 +176,16 @@ impl Observe {
 }
 #[derive(Serialize, schemars::JsonSchema)]
 pub struct Clock {
-    #[schemars(extend("const" = "QPC"))]
-    /// 時計の種類。Windows では常に QPC。
+    #[schemars(extend("enum" = ["QPC", "CLOCK_MONOTONIC"]))]
+    /// Windows は QPC、Linux は CLOCK_MONOTONIC。
     clock: &'static str,
     #[schemars(range(min=0,max=i64::MAX))]
-    /// この PC の単調増加時計（QPC）の現在値（マイクロ秒）。
+    /// この PC の単調増加時計の現在値（マイクロ秒）。
     now_us: i64,
 }
 pub fn clock() -> Clock {
     Clock {
-        clock: "QPC",
+        clock: crate::clock::NAME,
         now_us: now(),
     }
 }
@@ -220,6 +220,10 @@ struct McpDefaults {
 pub struct Status {
     #[schemars(length(min = 1))]
     version: &'static str,
+    #[schemars(extend("enum"=["windows","linux"]))]
+    os: &'static str,
+    #[schemars(extend("enum"=["x86_64","aarch64"]))]
+    arch: &'static str,
     #[schemars(length(min = 1))]
     /// サーバー起動ごとに変わる起動 ID。
     instance_id: &'static str,
@@ -253,6 +257,8 @@ impl Server {
         let c = &self.c;
         Ok(Status {
             version: env!("CARGO_PKG_VERSION"),
+            os: std::env::consts::OS,
+            arch: std::env::consts::ARCH,
             instance_id: ids::instance(),
             input: self.input.status().await?,
             video: self.media.status(Kind::Video),

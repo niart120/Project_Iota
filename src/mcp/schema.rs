@@ -27,7 +27,7 @@ struct Dimensions {
 pub(super) struct ObserveImage {
     #[schemars(flatten)]
     dims: Dimensions,
-    /// 取得時刻がこの QPC 時刻（マイクロ秒）を厳密に超える画像を待つ。
+    /// 取得時刻がこのサーバー時刻（マイクロ秒）を厳密に超える画像を待つ。
     #[schemars(with="i64",default,transform=no_null_default,range(min=0,max=i64::MAX))]
     after_us: Option<i64>,
     /// 最大待機時間（マイクロ秒）。上限は limits.max_wait_us。0 は待たずに判定する。after_us を省略して 1 以上を指定すると要求時刻より後の画像を待つ。after_us 指定時に省略すると limits.max_wait_us を使う。

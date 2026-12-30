@@ -13,6 +13,7 @@ pub(super) fn status_disconnected() -> Value {
         "recording_errors": {},
         // 掲載例は固定し、製品の版更新だけでは OpenAPI を変更しない。
         "version": "1.1.0",
+        "os": "windows", "arch": "x86_64",
         "video": {"status": "disconnected", "device": null, "error": null, "format": null}
     })
 }

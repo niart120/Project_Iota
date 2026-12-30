@@ -3,10 +3,7 @@ use crate::{Code, Error, Result};
 use serde::Serializer;
 use std::sync::LazyLock;
 
-static INSTANCE: LazyLock<String> = LazyLock::new(|| {
-    let guid = windows_core::GUID::new().expect("process instance UUID");
-    format!("{:032x}", guid.to_u128())
-});
+static INSTANCE: LazyLock<String> = LazyLock::new(|| uuid::Uuid::new_v4().simple().to_string());
 pub fn instance() -> &'static str {
     &INSTANCE
 }

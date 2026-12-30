@@ -5,6 +5,7 @@ use std::num::NonZeroU32;
 #[derive(Clone, Copy, Debug, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "lowercase")]
 #[schemars(inline)]
+#[cfg_attr(target_os = "linux", allow(dead_code))]
 pub(super) enum SampleFormat {
     U8,
     S16Le,
@@ -25,6 +26,7 @@ impl SampleFormat {
         }
     }
 
+    #[cfg(windows)]
     pub(super) fn silence(self) -> u8 {
         match self {
             Self::U8 => 128,

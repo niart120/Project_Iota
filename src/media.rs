@@ -1,4 +1,5 @@
 //! 機器を所有するスレッドと、再接続をまたがない配信・観測。
+#[cfg(windows)]
 mod camera;
 mod mock;
 mod pcm;
@@ -8,7 +9,9 @@ mod source;
 #[cfg(test)]
 mod tests;
 mod track;
+#[cfg(windows)]
 mod wasapi;
+#[cfg(windows)]
 mod win;
 
 use crate::listing::Listing;
@@ -147,12 +150,17 @@ pub struct Audio {
 }
 
 pub fn valid_device(kind: Kind, device: &str) -> bool {
-    device == "mock"
-        || ponkan::valid_device(device)
-        || match kind {
-            Kind::Video => camera::valid_device(device),
-            Kind::Audio => wasapi::valid_device(device),
-        }
+    if device == "mock" || ponkan::valid_device(device) {
+        return true;
+    }
+    match kind {
+        #[cfg(windows)]
+        Kind::Video => camera::valid_device(device),
+        #[cfg(windows)]
+        Kind::Audio => wasapi::valid_device(device),
+        #[cfg(target_os = "linux")]
+        _ => false,
+    }
 }
 
 fn disconnected() -> Error {
@@ -334,6 +342,7 @@ impl Media {
         let scan = self.ponkan_scan.clone();
         let rx = self.subscribe_listing(kind, move || {
             let mut devices = Devices::default();
+            #[cfg(windows)]
             match kind {
                 Kind::Video => devices.append("camera", camera::list()),
                 Kind::Audio => devices.append("wasapi", wasapi::list()),
