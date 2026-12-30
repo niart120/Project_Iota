@@ -2,6 +2,7 @@
 
 import http.client
 import json
+import os
 import signal
 import socket
 import subprocess
@@ -47,7 +48,7 @@ def launch(exe, root, config, *, stderr=None, port=0):
     cfg.write_text(f"port={port}\n" + config)
     proc = subprocess.Popen(
         [exe, "--config", cfg],
-        creationflags=subprocess.CREATE_NEW_PROCESS_GROUP,
+        creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0,
         stderr=stderr,
     )
     try:
@@ -69,7 +70,7 @@ def launch(exe, root, config, *, stderr=None, port=0):
 
 def stop(proc):
     try:
-        proc.send_signal(signal.CTRL_BREAK_EVENT)
+        proc.send_signal(signal.CTRL_BREAK_EVENT if os.name == "nt" else signal.SIGTERM)
         if proc.wait(15) != 0:
             raise RuntimeError(f"IOTA exited with code {proc.returncode}")
     finally:

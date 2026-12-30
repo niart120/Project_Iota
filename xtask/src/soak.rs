@@ -1,6 +1,8 @@
+#[cfg_attr(windows, path = "soak/windows.rs")]
+#[cfg_attr(target_os = "linux", path = "soak/linux.rs")]
+mod platform;
 mod stats;
 mod stream;
-mod windows;
 
 use std::{
     collections::HashSet,
@@ -13,6 +15,7 @@ use std::{
 };
 
 use crate::{Result, server, verify};
+use platform::{Usage, now};
 use reqwest::Client;
 use rmcp::{
     Peer, RoleClient, ServiceExt,
@@ -24,7 +27,6 @@ use rmcp::{
 use serde_json::{Value, json};
 use stream::Streams;
 use tokio::time::{sleep, timeout};
-use windows::{Usage, now};
 
 const WAIT: Duration = Duration::from_secs(10);
 
@@ -37,7 +39,7 @@ struct Trial<'a> {
 }
 
 #[tokio::main]
-pub async fn run(zip: &Path, dir: &Path, seconds: u32) -> Result<()> {
+pub async fn run(zip: &Path, dir: &Path, seconds: u32, regression: bool) -> Result<()> {
     if cfg!(debug_assertions) {
         return Err("測定には release ビルドの cargo soak を使用してください".into());
     }
@@ -58,11 +60,13 @@ pub async fn run(zip: &Path, dir: &Path, seconds: u32) -> Result<()> {
         dir,
         seconds,
         inputs: Vec::new(),
-        records: stats::Records::default(),
+        records: stats::Records::new(regression),
         run: json!({
-            "seconds":seconds, "completed":false,"version":candidate.version,
-            "zip_sha256":candidate.zip_hash, "exe_sha256":candidate.exe_hash,
-            "windows_nt": windows::version(), "cpu": env::var("PROCESSOR_IDENTIFIER").ok(),
+            "seconds":seconds, "regression":regression, "completed":false,"version":candidate.version,
+            (if cfg!(windows) {"zip_sha256"} else {"tar_gz_sha256"}):candidate.archive_hash, "exe_sha256":candidate.exe_hash,
+            "os": env::consts::OS, "arch":env::consts::ARCH,
+            (if cfg!(windows) {"windows_nt"} else {"kernel"}): platform::version(),
+            "cpu": platform::cpu(),
             "cores":std::thread::available_parallelism()?.get(),
             "unix_ms":SystemTime::now().duration_since(SystemTime::UNIX_EPOCH)?.as_millis()
         }),
@@ -142,7 +146,7 @@ impl Trial<'_> {
     }
 
     async fn measure(&mut self, base: &str, pid: u32) -> Result<()> {
-        let process = windows::process(pid)?;
+        let process = platform::process(pid)?;
         let http = client().timeout(WAIT).build()?;
         let status = timeout(WAIT, verify::ready(&http, base)).await??;
         check_mock(&status)?;
@@ -160,7 +164,7 @@ impl Trial<'_> {
         let (streams, start) =
             timeout(WAIT, Streams::start(&streams, base, &status, self.seconds)).await??;
         self.run["start_us"] = json!(start);
-        self.run["baseline"] = json!(windows::usage(&process)?);
+        self.run["baseline"] = json!(platform::usage(&process)?);
         self.save()?;
         let dir = self.dir;
         let control = Control {
@@ -209,7 +213,7 @@ struct Control<'a> {
     http: &'a Client,
     base: &'a str,
     mcp: &'a Peer<RoleClient>,
-    process: &'a windows::Process,
+    process: &'a platform::Process,
     generation: &'a Value,
 }
 
@@ -295,7 +299,7 @@ impl Control<'_> {
             immediate_us: press - requested,
             raw,
             png,
-            usage: windows::usage(self.process)?,
+            usage: platform::usage(self.process)?,
         })
     }
 

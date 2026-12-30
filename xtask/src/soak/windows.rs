@@ -95,3 +95,7 @@ pub fn usage(process: &Process) -> io::Result<Usage> {
         handles,
     })
 }
+
+pub fn cpu() -> Option<String> {
+    std::env::var("PROCESSOR_IDENTIFIER").ok()
+}

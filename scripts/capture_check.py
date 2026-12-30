@@ -239,9 +239,10 @@ def verify(port, record, *, mock_only=False, video=None, audio=None):
     record["selected"] = devices
     if not (
         (video.startswith("camera:") and audio.startswith("wasapi:"))
+        or (video.startswith("v4l2:") and audio.startswith("alsa:"))
         or (video.startswith("ponkan:") and video == audio)
     ):
-        raise Incomplete("Expected camera + WASAPI or a single Ponkan")
+        raise Incomplete("Expected camera + WASAPI, V4L2 + ALSA or a single Ponkan")
     exercise(port, devices, record)
 
 

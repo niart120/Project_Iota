@@ -18,9 +18,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: windows-2025, name: Windows x64, scope: "--workspace" }
-          - { os: ubuntu-22.04, name: Linux x86_64, scope: "-p iota-gameio" }
-          - { os: ubuntu-22.04-arm, name: Linux Arm64, scope: "-p iota-gameio" }
+          - { os: windows-2025, name: Windows x64 }
+          - { os: ubuntu-22.04, name: Linux x86_64 }
+          - { os: ubuntu-22.04-arm, name: Linux Arm64 }
     name: Rust (${{ matrix.name }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
@@ -39,6 +39,6 @@ jobs:
         with:
           cache-bin: false
       - name: Clippy
-        run: cargo clippy --locked ${{ matrix.scope }} --all-targets -- -D warnings
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - name: Tests
-        run: cargo test --locked
+        run: cargo test --locked --workspace

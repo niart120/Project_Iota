@@ -8,7 +8,7 @@ use tokio::{
     task::JoinSet,
 };
 
-use super::{Result, windows::now};
+use super::{Result, now};
 
 pub const NAMES: [&str; 4] = ["video0", "audio0", "video1", "audio1"];
 

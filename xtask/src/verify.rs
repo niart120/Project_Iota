@@ -14,6 +14,7 @@ use tokio::{
     process::Command,
     time::{sleep, timeout},
 };
+#[cfg(windows)]
 use zip::ZipArchive;
 
 use crate::{Result, package, read_nonempty, server};
@@ -21,7 +22,7 @@ use crate::{Result, package, read_nonempty, server};
 pub struct Candidate {
     pub dir: tempfile::TempDir,
     pub version: String,
-    pub zip_hash: String,
+    pub archive_hash: String,
     pub exe_hash: String,
 }
 
@@ -37,8 +38,10 @@ pub async fn open(path: &Path) -> Result<Candidate> {
         .ok_or("リポジトリ直下で実行してください")?
         .version
         .to_string();
-    let zip_hash = unpack(path, root, &version)?;
-    let exe = root.join("iota.exe");
+    let archive_hash = unpack(path, root, &version)?;
+    let exe = root.join(package::EXE);
+    #[cfg(target_os = "linux")]
+    crate::linux::check_glibc(&exe)?;
     let exe_hash = package::sha256(&read_nonempty(&exe)?);
     let output = timeout(
         Duration::from_secs(5),
@@ -52,13 +55,13 @@ pub async fn open(path: &Path) -> Result<Candidate> {
     if !output.status.success()
         || String::from_utf8(output.stderr)?.trim() != format!("iota {version}")
     {
-        return Err("配布 EXE のバージョンが一致しません".into());
+        return Err("実行ファイル のバージョンが一致しません".into());
     }
 
     Ok(Candidate {
         dir,
         version,
-        zip_hash,
+        archive_hash,
         exe_hash,
     })
 }
@@ -68,11 +71,14 @@ pub async fn run(path: &Path) -> Result<()> {
     let Candidate {
         dir,
         version,
-        zip_hash,
+        archive_hash,
         exe_hash,
     } = open(path).await?;
-    println!("iota-v{version}-windows-x64.zip  SHA-256 {zip_hash}");
-    println!("iota.exe  SHA-256 {exe_hash}");
+    println!(
+        "{}  SHA-256 {archive_hash}",
+        package::filename(&version, package::TARGET)?
+    );
+    println!("{}  SHA-256 {exe_hash}", package::EXE);
     let root = dir.path();
     let limit = Duration::from_secs(20);
     let sample = Path::new("iota.example.toml");
@@ -139,28 +145,33 @@ pub async fn run(path: &Path) -> Result<()> {
 }
 
 fn unpack(path: &Path, dir: &Path, version: &str) -> Result<String> {
-    let name = format!("iota-v{version}-windows-x64.zip");
+    let name = package::filename(version, package::TARGET)?;
     if path.file_name().and_then(|n| n.to_str()) != Some(&name) {
-        return Err(format!("対象の ZIP は {name} です").into());
+        return Err(format!("対象の配布ファイルは {name} です").into());
     }
     let bytes = read_nonempty(path)?;
     let hash = package::sha256(&bytes);
-    let checksum = fs::read_to_string(path.with_extension("zip.sha256"))?;
+    let checksum = fs::read_to_string(path.with_file_name(format!("{name}.sha256")))?;
     if checksum.trim_end() != format!("{hash}  {name}") {
-        return Err("ZIP の SHA-256 またはファイル名が一致しません".into());
+        return Err("配布ファイルの SHA-256 またはファイル名が一致しません".into());
     }
-    let mut zip = ZipArchive::new(Cursor::new(bytes))?;
-    let extras = ["iota.exe", "README.md", "third-party/THIRD-PARTY.txt"];
-    if zip.has_duplicate_names() || zip.len() != package::FILES.len() + extras.len() {
-        return Err("ZIP の同梱ファイル数または重複を確認してください".into());
-    }
-    for file in package::FILES.iter().copied().chain(extras) {
-        let entry = zip.by_name(file).map_err(|e| format!("{file}: {e}"))?;
-        if !entry.is_file() || entry.size() == 0 {
-            return Err(format!("不正または空の同梱ファイル: {file}").into());
+    #[cfg(target_os = "linux")]
+    crate::linux::unpack(&bytes, dir)?;
+    #[cfg(windows)]
+    {
+        let mut zip = ZipArchive::new(Cursor::new(bytes))?;
+        let extras = ["iota.exe", "README.md", "third-party/THIRD-PARTY.txt"];
+        if zip.has_duplicate_names() || zip.len() != package::FILES.len() + extras.len() {
+            return Err("ZIP の同梱ファイル数または重複を確認してください".into());
         }
+        for file in package::FILES.iter().copied().chain(extras) {
+            let entry = zip.by_name(file).map_err(|e| format!("{file}: {e}"))?;
+            if !entry.is_file() || entry.size() == 0 {
+                return Err(format!("不正または空の同梱ファイル: {file}").into());
+            }
+        }
+        zip.extract(dir)?;
     }
-    zip.extract(dir)?;
     read_nonempty(&dir.join("third-party/THIRD-PARTY.txt"))?;
     read_nonempty(&dir.join("LICENSE"))?;
     Ok(hash)
@@ -233,7 +244,15 @@ async fn mock(http: &Client, base: &str) -> Result<()> {
         return Err("模擬機器の接続を確認できません".into());
     }
     let clock = post(http, base, "clock").await?;
-    if clock["clock"] != "QPC" || !clock["now_us"].is_u64() {
+    let expected = if cfg!(windows) {
+        "QPC"
+    } else {
+        "CLOCK_MONOTONIC"
+    };
+    if status["os"] != std::env::consts::OS || status["arch"] != std::env::consts::ARCH {
+        return Err("実行対象の OS または CPU が一致しません".into());
+    }
+    if clock["clock"] != expected || !clock["now_us"].is_u64() {
         return Err("時計の応答が不正です".into());
     }
     let transport = StreamableHttpClientTransport::with_client(
