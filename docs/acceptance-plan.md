@@ -60,7 +60,7 @@ cargo xtask verify $zip
 
 終了コード 0 はこの範囲の成功を示します。依存更新に伴うライセンス原文・著作権表示や MPL ソース取得先の照合、変更した文書・リンクの確認、変更別の追加試験は別途行います。
 
-Linux 実機 I/O は Experimental として扱います。Linux 両 CPU のビルドと機能検査に加え、WSL2・QEMU の模擬試験と負荷試験は各環境・時間・成否を分けて記録します。Linux の遅延値、8 時間試験の完走、直結実機の検証は初回配布の必須条件に含めません。Windows では Switch・3DS の変更箇所の実機回帰試験を正式公開前に完了します。
+Linux 実機 I/O は Experimental として扱い、Linux 版の配布判定は両 CPU のビルドと共通検査を対象とします。直結実機の検証や遅延の数値は Linux 版の配布の必須条件に含めません。
 
 3 環境で検査した配布物とチェックサムだけを `dist` にまとめ、PowerShell 7 で `./.github/scripts/release.ps1 -Tag $tag -Inspect` を実行すると、公開せずにファイル名とハッシュを照合できます。`$tag` は製品バージョンに `v` を付けた文字列です。
 
@@ -152,7 +152,7 @@ uv run --no-project --with openapi-spec-validator --with mcp==2.4.1 python -B -X
 
 影響がなく省略した試験を今回の合格件数に含めません。必要な検査が未実施・中断・要確認であれば配布判定を保留し、要求違反があれば修正後に該当範囲を再検証します。自動検査の成功だけで公開可にはしません。
 
-公開依頼に基づく正式公開の実行後も、ワークフローの実行概要・ログ、作成されたタグと Release、ZIP と `.zip.sha256` および EXE の SHA-256、リリースノート（`notice` を含む）、GitHub Pages の更新結果を確認します。
+公開依頼に基づく正式公開の実行後も、ワークフローの実行概要・ログ、作成されたタグと Release、配布ファイル 6 点（Windows 用 ZIP、Linux 用 tar.gz 2 点と各 `.sha256`）および各実行ファイルの SHA-256、リリースノート（`notice` を含む）、GitHub Pages の更新結果を確認します。
 
 ## 代表実機の設計
 
@@ -218,7 +218,7 @@ python -B -X utf8 scripts/capture_check.py $exe target/receive-3ds --video $ponk
 
 ## 開発機での回帰検証基準
 
-開発機で同じ負荷の測定を繰り返し、変更に伴う遅延の悪化を調べるための基準です。結果は OS、CPU、配布候補、実行条件とともに記録します。CI や Linux 版の配布判定に遅延の数値を使いません。WSL2 と QEMU での結果は Linux 直結実機の性能を示しません。
+開発機で同じ負荷の測定を繰り返し、変更に伴う遅延の悪化を調べるための基準です。結果は OS、CPU、配布候補、実行条件とともに記録します。CI や Linux 版の配布判定に遅延の数値を使いません。WSL2 や QEMU での結果は Linux 直結実機の性能を示さないため、環境・時間・成否を分けて記録します。
 
 | 対象 | 評価区間 | 中央値 | p95 | p99 |
 |---|---|---:|---:|---:|
@@ -258,7 +258,7 @@ Get-Content target/preflight/progress.jsonl -Tail 4 -Wait
 
 終了コード 0 は指定した区間の自動検査の成功を示します。`summary.json` の `verdict` は [判定](#判定) の 4 区分を使います。未完走は `incomplete` を優先し、すでに観測した問題は `failed`、`review`、`missing` と途中記録で確認します。起動不能・強制終了・書き込み失敗などで最終記録を作れない場合も合格にしません。
 
-取得・復旧の詳細検査が必要な場合は、同じ ZIP から展開した EXE のパスを `$exe` に指定して別途実行します。
+取得・復旧の詳細検査が必要な場合は、同じ配布物から展開した実行ファイルのパスを `$exe` に指定して別途実行します。
 
 ```powershell
 python -B -X utf8 scripts/capture_check.py $exe target/receive-mock --mock-only

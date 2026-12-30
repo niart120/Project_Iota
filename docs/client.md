@@ -67,7 +67,7 @@ HTTP と MCP で共通する JSON 表記の制約です。
 
 ## HTTP API
 
-全 25 経路の型と応答は [OpenAPI 3.1 定義](openapi.json) にあります。
+全 26 経路の型と応答は [OpenAPI 3.1 定義](openapi.json) にあります。
 
 - 連続配信（`video/stream`、`audio/stream`）のみ `GET`、その他はすべて `POST` です。
 - `POST` は `Content-Type: application/json`、最大 4 MiB。引数がない場合も本文に `{}` を送ります。

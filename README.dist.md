@@ -27,7 +27,7 @@ printf '%s\n' 'input="mock"' 'video="mock"' 'audio="mock"' > mock.toml
 ./iota --config mock.toml
 ```
 
-同じ Linux 環境の別端末で `curl -fsS -H 'Content-Type: application/json' -d '{}' http://127.0.0.1:10740/api/v1/status` を実行し、`os` が `linux`、各系統の `status` が `connected` であることを確認します。MCP は `http://127.0.0.1:10740/mcp` です。サーバーは Ctrl+C または SIGTERM で停止します。WSL2 での模擬検査に USB 転送は不要です。Windows と Linux の時計は直接比較しないでください。
+同じ Linux 環境の別端末で `curl -fsS -H 'Content-Type: application/json' -d '{}' http://127.0.0.1:10740/api/v1/status` を実行し、`os` が `linux`、各系統の `status` が `connected` であることを確認します。MCP は `http://127.0.0.1:10740/mcp` です。サーバーは Ctrl+C または SIGTERM で停止します。
 
 ### 実機の接続（Experimental）
 
@@ -35,7 +35,7 @@ printf '%s\n' 'input="mock"' 'video="mock"' 'audio="mock"' > mock.toml
 - `id` と `ls -l /dev/ttyACM0 /dev/video0 /dev/snd/` などで対象の所有グループとアクセス権を確認します。必要な機器への権限は OS の設定で付与します。例は `dialout`、`video`、`audio` です。録音機器を占有しているアプリは終了してください。
 - 3DS の映像・音声には [Ponkan 用 D3XX](docs/media.md#事前準備未同梱) と USB 機器のアクセス権が必要です。1 プロセスで使用できる Ponkan は 1 台です。
 
-Linux 直結の実機での連続取得、入力タイミング、抜線後の復旧は未検証です。WSL2・QEMU の試験対象は模擬機器とサーバー動作です。
+Linux の実機 I/O は Experimental であり、実機構成での連続動作や抜線後の復旧は動作保証の対象外です。
 
 ## Windows の動作環境
 
@@ -136,7 +136,7 @@ HTTP API と MCP ツールは[安定化期間](docs/client.md#互換性とバー
 
 - `127.0.0.1` のみで待ち受けますが認証機能はありません。同一 PC 上の他プロセスや他ユーザーからも操作できるため、リバースプロキシ等で外部公開しないでください。
 - すべての HTTP・MCP クライアントが同じ機器・押下状態・予約を共有します。`stop` は全クライアントの予約を取り消し、全入力を解除します。
-- 入力機器は接続した時点で全解除フレームを送信します。COM 番号と通信方式（`ch552` / `pokecon` / `3ds`）を確認してから指定してください。
+- 入力機器は接続した時点で全解除フレームを送信します。ポートと通信方式（`ch552` / `pokecon` / `3ds`）を確認してから指定してください。
 
 ## 同梱物とドキュメント
 
@@ -161,7 +161,7 @@ HTTP API と MCP ツールは[安定化期間](docs/client.md#互換性とバー
 | 映像・音声ストリーム受信、静止画取得、Ponkan の利用 | [映像・音声と Ponkan](docs/media.md) |
 | Windows カメラ（Media Foundation）と WASAPI 録音 | [Windows の映像・録音デバイス](docs/windows.md) |
 | HTTP API 定義（OpenAPI 3.1） | [docs/openapi.json](docs/openapi.json) |
-| MCP 12 ツール定義 | [docs/mcp-tools.json](docs/mcp-tools.json) |
+| MCP 13 ツール定義 | [docs/mcp-tools.json](docs/mcp-tools.json) |
 
 ## トラブルシューティング
 
