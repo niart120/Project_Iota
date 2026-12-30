@@ -7,8 +7,6 @@ use crate::{Error, Result, now};
 use std::time::Duration;
 use std::{fmt, io::Write};
 #[cfg(target_os = "linux")]
-pub(super) use usb::list;
-#[cfg(target_os = "linux")]
 use usb::valid_port;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -237,11 +235,13 @@ fn valid_port(port: &str) -> bool {
 }
 
 // 列挙だけでファームウェアは判断できない。シリアルポートを開かずに OS の属性を返す。
-#[cfg(windows)]
 fn ports(detected: Vec<serialport::SerialPortInfo>) -> Vec<Port> {
     let mut ports = Vec::new();
     for info in detected {
+        #[cfg(windows)]
         let port = info.port_name.to_ascii_uppercase();
+        #[cfg(target_os = "linux")]
+        let port = info.port_name;
         if !valid_port(&port) {
             continue;
         }
@@ -252,7 +252,10 @@ fn ports(detected: Vec<serialport::SerialPortInfo>) -> Vec<Port> {
                 Some(format!("{:04X}", usb.pid)),
             ),
             serialport::SerialPortType::BluetoothPort => continue,
+            #[cfg(windows)]
             _ => (None, None, None),
+            #[cfg(target_os = "linux")]
+            _ => continue,
         };
         ports.push(Port {
             port,
@@ -270,11 +273,17 @@ fn ports(detected: Vec<serialport::SerialPortInfo>) -> Vec<Port> {
     ports
 }
 
-#[cfg(windows)]
 pub(super) fn list() -> Result<Vec<Port>> {
-    serialport::available_ports()
+    detected()
         .map(ports)
         .map_err(|e| Error::new(crate::Code::DeviceError, e))
+}
+
+fn detected() -> serialport::Result<Vec<serialport::SerialPortInfo>> {
+    // serialport 4 の Linux 列挙は sysfs がない場合に panic するため先に確認。
+    #[cfg(target_os = "linux")]
+    std::fs::read_dir("/sys/class/tty")?;
+    serialport::available_ports()
 }
 
 pub(super) struct Device {
@@ -410,7 +419,6 @@ mod tests {
     use super::{Protocol::*, *};
     use crate::input::Dpad;
 
-    #[cfg(windows)]
     #[test]
     fn detected_ports_have_no_inferred_protocol_and_keep_usb_metadata() {
         use serialport::{SerialPortInfo, SerialPortType::*, UsbPortInfo};
@@ -421,7 +429,11 @@ mod tests {
         let list = ports(vec![
             detected("COM2", Unknown),
             detected(
-                "com2",
+                if cfg!(windows) {
+                    "com2"
+                } else {
+                    "/dev/ttyUSB0"
+                },
                 UsbPort(UsbPortInfo {
                     vid: 0xac,
                     pid: 0x1e0f,
@@ -433,7 +445,17 @@ mod tests {
             detected("COM3", PciPort),
             detected("COM4", BluetoothPort),
             detected("COM0", Unknown),
+            detected("/dev/ttyACM1", Unknown),
+            detected("/dev/ttyUSB2", PciPort),
         ]);
+        #[cfg(target_os = "linux")]
+        assert_eq!(
+            serde_json::json!(list),
+            serde_json::json!([
+                {"port":"/dev/ttyUSB0","name":"USB Serial","vid":"00AC","pid":"1E0F"}
+            ])
+        );
+        #[cfg(windows)]
         assert_eq!(
             serde_json::json!(list),
             serde_json::json!([

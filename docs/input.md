@@ -14,7 +14,7 @@ HTTP では `POST /api/v1/input/{操作名}`（本文は JSON、引数なしは 
 
 列挙が `timeout_us` 以内に終わらない場合は `enumeration_timeout` を返します。タイムアウト後も OS の列挙呼び出し自体は継続し、後続の列挙要求と結果を共有します。
 
-Windows では `COM1`～`COM65535`（先頭ゼロなし）を指定します。Linux では USB シリアルの `/dev/ttyUSB0` や `/dev/ttyACM0` を列挙します。接続時は `/dev/serial/by-id/` と `/dev/serial/by-path/` 直下のリンクも指定できます。リンクの解決先が対象ノードであること、sysfs の USB 親機器とデバイス番号、開いたポートのデバイス番号を確認します。GPIO UART や疑似端末は接続できません。
+Windows では `COM1`～`COM65535`（先頭ゼロなし）を指定します。Linux では USB シリアルの `/dev/ttyUSB0` や `/dev/ttyACM0` を列挙します。接続時は `/dev/serial/by-id/` と `/dev/serial/by-path/` 直下のリンクも指定できます。リンクの解決先が対象ノードであること、OS の列挙結果で USB と判定されたポートとそのデバイス番号、開いたポートのデバイス番号を確認します。GPIO UART や疑似端末は接続できません。
 
 ### 通信方式とポートの確認・接続
 
