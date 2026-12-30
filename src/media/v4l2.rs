@@ -417,7 +417,8 @@ mod tests {
             ),
         ] {
             let frame = decode(pixel, 2, 2, 6, data).unwrap();
-            for row in frame.chunks_exact(6) {
+            assert_eq!(frame.len(), 12);
+            for row in frame.as_chunks::<6>().0 {
                 assert!(row[..3].iter().all(|&v| v < 3));
                 assert!(row[3..].iter().all(|&v| v > 252));
             }
