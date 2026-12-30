@@ -4,6 +4,7 @@ use tokio::{
     process::{Child, Command},
     time::timeout,
 };
+#[cfg(windows)]
 use windows_sys::Win32::System::{
     Console::{CTRL_BREAK_EVENT, GenerateConsoleCtrlEvent},
     Threading::CREATE_NEW_PROCESS_GROUP,
@@ -20,11 +21,10 @@ pub async fn run(
     stderr: Stdio,
     check: impl AsyncFnOnce(&str, u32) -> Result<()>,
 ) -> Result<()> {
-    let mut cmd = Command::new(dir.join("iota.exe"));
-    cmd.current_dir(dir)
-        .stderr(stderr)
-        .creation_flags(CREATE_NEW_PROCESS_GROUP)
-        .kill_on_drop(true);
+    let mut cmd = Command::new(dir.join(crate::package::EXE));
+    cmd.current_dir(dir).stderr(stderr).kill_on_drop(true);
+    #[cfg(windows)]
+    cmd.creation_flags(CREATE_NEW_PROCESS_GROUP);
     if let Some(file) = config {
         cmd.arg("--config").arg(file);
     }
@@ -51,6 +51,15 @@ pub async fn run(
 
 async fn stop(child: &mut Child) -> Result<()> {
     let pid = child.id().ok_or("IOTA は既に終了しています")?;
+    #[cfg(target_os = "linux")]
+    {
+        use rustix::process::{Pid, Signal, kill_process};
+        kill_process(
+            Pid::from_raw(pid.try_into()?).ok_or("PID が不正です")?,
+            Signal::TERM,
+        )?;
+    }
+    #[cfg(windows)]
     // SAFETY: CREATE_NEW_PROCESS_GROUP で起動した子の ID を使用する。
     if unsafe { GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, pid) } == 0 {
         return Err(format!("Ctrl+Break の送信失敗: {}", std::io::Error::last_os_error()).into());

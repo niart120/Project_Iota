@@ -96,11 +96,18 @@ struct Stream {
 
 #[derive(Default)]
 pub struct Records {
+    regression: bool,
     streams: BTreeMap<&'static str, Stream>,
     review: BTreeSet<String>,
 }
 
 impl Records {
+    pub fn new(regression: bool) -> Self {
+        Self {
+            regression,
+            ..Self::default()
+        }
+    }
     pub fn record(&mut self, dir: &Path, progress: &mut File, row: Window) -> Result<()> {
         let name = row.name;
         let total = self.streams.entry(name).or_default();
@@ -139,7 +146,7 @@ impl Records {
         if row.max_gap_us > 1_000_000 {
             self.review.insert(format!("{name}: 受信間隔が1秒超"));
         }
-        if latency.exceeds_media() {
+        if self.regression && latency.exceeds_media() {
             self.review
                 .insert(format!("{name}: {}秒までの区間で遅延超過", row.end_s));
         }
@@ -194,7 +201,7 @@ impl Trial<'_> {
                 samples.push(i64::from_le_bytes(b));
             }
             let stats = distribution(samples).ok_or("配信標本がありません")?;
-            if stats.exceeds_media() {
+            if self.records.regression && stats.exceeds_media() {
                 review.insert(format!("{name}: 全期間で遅延超過"));
             }
             streams.insert(
@@ -207,9 +214,11 @@ impl Trial<'_> {
         if stats.reserved.as_ref().is_some_and(|d| d.early > 0) {
             failed.push("早期送信");
         }
-        stats.review("全期間", review);
-        for (i, rows) in self.inputs.chunks(60).enumerate() {
-            ControlStats::from_rows(rows).review(&format!("{}秒からの区間", i * 60), review);
+        if self.records.regression {
+            stats.review("全期間", review);
+            for (i, rows) in self.inputs.chunks(60).enumerate() {
+                ControlStats::from_rows(rows).review(&format!("{}秒からの区間", i * 60), review);
+            }
         }
         if self
             .inputs
@@ -279,6 +288,36 @@ impl Trial<'_> {
             "png_us":stats.png,"png_age_us":metric(|r|r.png.age_us),
             "cpu_cores":cpu_cores
         }))
+    }
+}
+
+#[test]
+fn regression_only_gates_latency_review() {
+    for enabled in [false, true] {
+        let root = tempfile::tempdir().unwrap();
+        let mut records = Records::new(enabled);
+        let mut progress = tempfile::tempfile().unwrap();
+        records
+            .record(
+                root.path(),
+                &mut progress,
+                Window {
+                    name: "video",
+                    end_s: 1,
+                    elapsed_us: 1_000_000,
+                    first: 1,
+                    last: 60,
+                    missed: 1,
+                    max_gap_us: 33_333,
+                    samples: vec![30_000; 59],
+                },
+            )
+            .unwrap();
+        assert!(records.review.iter().any(|msg| msg.contains("連番欠落")));
+        assert_eq!(
+            records.review.iter().any(|msg| msg.contains("遅延超過")),
+            enabled
+        );
     }
 }
 

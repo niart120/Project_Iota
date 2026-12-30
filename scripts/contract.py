@@ -20,7 +20,7 @@ from client_runtime import launch, now, post, stop
 if not __debug__:
     sys.exit("Run without -O to enable result checks.")
 if len(sys.argv) != 2:
-    sys.exit("Usage: contract.py <extracted iota.exe>")
+    sys.exit("Usage: contract.py <extracted iota binary>")
 exe = Path(sys.argv[1]).resolve(strict=True)
 spec = json.loads((exe.parent / "docs/openapi.json").read_text(encoding="utf8"))
 validate(spec)

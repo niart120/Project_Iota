@@ -26,7 +26,7 @@ cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo test --locked
 ```
 
-`main` 宛てのプルリクエストでは、[CI](.github/workflows/ci.yml) が Windows x64 と Linux x86_64 / Arm64 で書式・静的解析・テストを自動実行します。Linux で本体を検査するには `cargo clippy --locked -p iota-gameio --all-targets -- -D warnings` と `cargo test --locked` を実行します。配布物の生成・検査と模擬負荷試験は別途実行します。
+`main` 宛てのプルリクエストでは、[CI](.github/workflows/ci.yml) が Windows x64 と Linux x86_64 / Arm64 で書式・静的解析・テストを自動実行します。両 OS で配布ツールまで検査するには `cargo clippy --locked --workspace --all-targets -- -D warnings` と `cargo test --locked --workspace` を実行します。配布物の生成・検査と模擬負荷試験は別途実行します。
 
 ## 契約定義と API リファレンスの更新
 
@@ -57,8 +57,20 @@ $zip = "dist/iota-v$version-windows-x64.zip"
 cargo xtask verify $zip
 
 # 性能に影響する変更時の模擬負荷試験。新規出力先に 150 秒間実行
-cargo soak $zip target/preflight 150
+cargo soak $zip target/preflight 150 --regression
 ```
+
+### Linux の配布候補の作成と検査
+
+ビルド対象と同じ CPU の環境で、Rust stable、C リンカー、GNU binutils の `readelf` を使います。次の例では空の出力先に Linux x86_64 または Arm64 用の tar.gz と SHA-256 を生成します。実行ファイルが glibc 2.35 より新しいシンボルを要求すると梱包・検査に失敗します。
+
+```bash
+cargo xtask package target/candidate
+cargo xtask verify target/candidate/iota-*-linux-*.tar.gz
+cargo soak target/candidate/iota-*-linux-*.tar.gz target/preflight 150
+```
+
+別の CPU 向けに梱包する場合はクロスリンカーを設定し、例として `cargo xtask package target/arm --target aarch64-unknown-linux-gnu` を使います。`verify` と `soak` は実行環境の CPU に対応する配布物を使います。Linux の終了通知は SIGTERM、資源計測には procfs（`smaps_rollup` を含む）が必要です。
 
 ### `cargo xtask package`
 
@@ -66,11 +78,11 @@ cargo soak $zip target/preflight 150
 
 ### `cargo xtask verify`
 
-指定した ZIP 内の EXE を一時ディレクトリに展開して実行し、模擬機器を使って HTTP API と MCP の基本動作を検証します。自分で作成した信頼できる ZIP と、その隣の `.zip.sha256` を使用してください。既定ポート `10740` と設定例のポートを空け、`Ctrl+Break` を送れる Windows コンソールから実行します。実機の列挙・接続は行いません。検査範囲と追加試験の選び方は [配布時の検証](docs/acceptance-plan.md#完成後の配布時の検証) を参照してください。
+指定した配布物の実行ファイル を一時ディレクトリに展開して実行し、模擬機器を使って HTTP API と MCP の基本動作を検証します。自分で作成した信頼できる配布物と、その隣の `.sha256` を使用してください。既定ポート `10740` と設定例のポートを空けます。Windows では`Ctrl+Break` を送れる Windows コンソールから実行します。実機の列挙・接続は行いません。検査範囲と追加試験の選び方は [配布時の検証](docs/acceptance-plan.md#完成後の配布時の検証) を参照してください。
 
 ### `cargo soak`
 
-性能に影響する変更時に使います。`cargo xtask verify` と同じ ZIP とチェックサムを使い、測定側を release ビルドして指定秒数の並行負荷をかけます。出力先は試行ごとに新しくしてください。測定条件と記録の読み方は [連続運転の設計](docs/acceptance-plan.md#連続運転の設計) を参照してください。
+性能に影響する変更時に使います。`cargo xtask verify` と同じ配布物とチェックサムを使い、測定側を release ビルドして指定秒数の並行負荷をかけます。出力先は試行ごとに新しくしてください。開発機の遅延基準で判定する場合は末尾に `--regression` を付けます。省略時も遅延分布は記録し、早期送信や欠落、記録障害を検査します。測定条件と記録の読み方は [連続運転の設計](docs/acceptance-plan.md#連続運転の設計) を参照してください。
 
 ## 変更とプルリクエストの進め方
 

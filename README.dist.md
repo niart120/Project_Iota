@@ -1,8 +1,12 @@
 # IOTA
 
-Windows 11 x64 向けのゲーム I/O プロキシです。PC に接続したゲーム機の入力と映像・音声を管理し、外部プログラムからは HTTP API（`/api/v1/`）、AI クライアントからは MCP（`/mcp`）で利用できます。
+Windows 11 x64 と Linux x86_64・Arm64 向けのゲーム I/O プロキシです。PC に接続したゲーム機の入力と映像・音声を管理し、外部プログラムからは HTTP API（`/api/v1/`）、AI クライアントからは MCP（`/mcp`）で利用できます。
 
-## 動作環境
+## Linux での起動
+
+glibc 2.35 以上の環境で、配布物と同じ名前の `.sha256` を同じディレクトリに置きます。対象の tar.gz が 1 つだけある状態で `sha256sum -c *.tar.gz.sha256` を実行し、照合後に `mkdir iota-linux && tar -xzf *.tar.gz -C iota-linux` で展開します。`cd iota-linux && ./iota` で起動し、Ctrl+C で停止します。実機 I/O は Experimental です。
+
+## Windows の動作環境
 
 | 項目 | 要件 |
 |---|---|
