@@ -166,6 +166,8 @@ fn releasing() -> Error {
 #[derive(Clone)]
 pub struct Media {
     slots: Arc<Mutex<Slots>>,
+    // 汎用機器の列挙や入力を待たせず、両系統の D3XX 列挙だけを直列化する。
+    ponkan_scan: Arc<Mutex<()>>,
     monitors: tokio_util::task::TaskTracker,
     #[cfg(test)]
     test_workers: Option<std::sync::mpsc::Sender<Sink>>,
@@ -216,11 +218,19 @@ impl Slots {
         }
         let track = Arc::new(Track::new(self.generation + 1, buffer_us));
         let (source, worker) = if let Some(other) = &self.sessions[kind.other() as usize]
-            && other.source.device == device
             && ponkan::valid_device(device)
+            && ponkan::valid_device(&other.source.device)
             && !other.source.finished()
         {
-            // 最後の利用系統が閉じた後も、解放が済むまで同じ機器は開けない。
+            if other.source.releasing() {
+                return Err(releasing());
+            }
+            if other.source.device != device {
+                return Err(Error::new(
+                    crate::Code::AlreadyConnected,
+                    "別の Ponkan に切り替えるには使用中の Ponkan を全系統で切断してください",
+                ));
+            }
             other.source.attach(kind, track.clone())?;
             (other.source.clone(), None)
         } else {
@@ -249,6 +259,7 @@ impl Media {
     ) -> Self {
         Self {
             slots: Arc::default(),
+            ponkan_scan: Arc::default(),
             monitors: tokio_util::task::TaskTracker::new(),
             #[cfg(test)]
             test_workers: None,
@@ -259,6 +270,7 @@ impl Media {
         }
     }
 
+    #[cfg(test)]
     fn session(&self, kind: Kind) -> Option<Session> {
         self.slots.lock().unwrap().sessions[kind as usize].clone()
     }
@@ -318,30 +330,18 @@ impl Media {
     }
 
     pub async fn list(&self, kind: Kind) -> Result<Devices> {
+        let slots = self.slots.clone();
+        let scan = self.ponkan_scan.clone();
         let rx = self.subscribe_listing(kind, move || {
             let mut devices = Devices::default();
             match kind {
                 Kind::Video => devices.append("camera", camera::list()),
                 Kind::Audio => devices.append("wasapi", wasapi::list()),
             }
-            devices.append("ponkan", ponkan::list());
+            devices.append("ponkan", ponkan::candidates(&slots, &scan, ponkan::list));
             devices
         })?;
-        let mut result = crate::listing::wait(rx, self.timeout_us, &self.log).await?;
-        if let Some(other) = self.session(kind.other())
-            && !other.track.closed()
-            && ponkan::valid_device(&other.source.device)
-            && !result
-                .devices
-                .iter()
-                .any(|d| d.device == other.source.device)
-        {
-            result.devices.push(Device {
-                device: other.source.device.clone(),
-                name: "Ponkan".into(),
-            })
-        }
-        Ok(result)
+        crate::listing::wait(rx, self.timeout_us, &self.log).await
     }
 
     // 同じ機器に対する予約を全て済ませるまで、期限監視も取得も始めない。
