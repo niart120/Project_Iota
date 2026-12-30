@@ -189,7 +189,7 @@ impl Iota {
         Json(clock())
     }
 
-    /// 指定した系統の kind と機器候補一覧 devices を返す。入力は検出した COM ポートだけを返し、通信方式は判定しないため推測して試さない。映像・音声では表示名 name と接続用識別子 device を区別し、列挙失敗は warnings で確認する。
+    /// 指定した系統の kind と機器候補一覧 devices を返す。入力はWindows は COM ポート、Linux は USB シリアルポートだけを返し、通信方式は判定しないため推測して試さない。映像・音声では表示名 name と接続用識別子 device を区別し、列挙失敗は warnings で確認する。
     #[tool(
         input_schema = schema::input::<Target>(),
         annotations(read_only_hint = true, destructive_hint = false, idempotent_hint = true, open_world_hint = true)

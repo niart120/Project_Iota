@@ -36,7 +36,7 @@ HTTP API と MCP クライアントを実装する際の共通ルール、接続
 
 ### 同じ入力先への再接続
 
-同じ設定で入力を再接続する場合は、切断前に `input.target` を控えておきます。実機の COM 番号は抜き差しで変わり得るため、再接続前に接続先を確認してください。
+同じ設定で入力を再接続する場合は、切断前に `input.target` を控えておきます。実機のポート名は抜き差しで変わり得るため、再接続前に接続先を確認してください。
 
 - HTTP: `input.target` のオブジェクトをそのまま `POST /api/v1/input/connect` の本文に渡します。
 - MCP: 同じ階層に `"kind": "input"` を加えて `connect_device` に渡します（例: `{"kind": "input", "device": "mock"}`）。
@@ -243,7 +243,7 @@ with urlopen(req) as res:
 | 目的 | ツールとポイント |
 |---|---|
 | 機器・入力・上限の確認 | `status({})`。すでに接続済みなら列挙や再接続は不要 |
-| 未接続機器の探索 | `list_devices({"kind": "input"})`（`kind` は `input` / `video` / `audio`）。COM ポートから通信方式は判定不可 |
+| 未接続機器の探索 | `list_devices({"kind": "input"})`（`kind` は `input` / `video` / `audio`）。ポート名から通信方式は判定不可 |
 | 接続・切断 | `connect_device` に `kind` と各接続引数を渡します（例: `{"kind": "video", "device": "mock"}`）。入力は接続時に全解除フレームを送信します。切替時は先に `disconnect_device({"kind": "video"})` を呼びます |
 | 時計の取得 | `clock({})`。サーバーの単調増加時計の現在値 `now_us`（µs）を取得します |
 | 画面の確認 | `observe({})`。新しい画像を待つなら `observe({"wait_us": 1000000})` を使います |

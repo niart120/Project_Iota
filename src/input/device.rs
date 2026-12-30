@@ -1,9 +1,15 @@
 //! シリアルポートは入力スレッドが接続から切断まで所有する。
+#[cfg(target_os = "linux")]
+mod usb;
 use super::{Capabilities, Port, State, TouchSize, invalid};
 use crate::{Error, Result, now};
 #[cfg(windows)]
 use std::time::Duration;
 use std::{fmt, io::Write};
+#[cfg(target_os = "linux")]
+pub(super) use usb::list;
+#[cfg(target_os = "linux")]
+use usb::valid_port;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum Protocol {
@@ -152,11 +158,16 @@ impl Target {
                 .at("/protocol"));
             }
         };
-        if !valid_port(&port) {
-            return Err(invalid("COM1～COM65535 を指定してください").at("/port"));
-        }
         if rate.is_some_and(|n| !rates.contains(&n)) {
             return Err(invalid("この通信方式では指定した通信速度を使えません").at("/baud_rate"));
+        }
+        if !valid_port(&port) {
+            let message = if cfg!(windows) {
+                "COM1～COM65535 を指定してください"
+            } else {
+                "Linux の USB シリアルポートを指定してください"
+            };
+            return Err(invalid(message).at("/port"));
         }
         Ok(Self::Serial(SerialTarget {
             protocol,
@@ -173,10 +184,14 @@ impl TryFrom<String> for Target {
         if name == "mock" {
             return Ok(Self::Mock);
         }
-        let bad =
-            || format!("input = {name:?}: mock または 方式:COM番号[:速度] を指定してください");
+        let bad = || format!("input = {name:?}: mock または 方式:ポート[:速度] を指定してください");
         let (protocol, tail) = name.split_once(':').ok_or_else(bad)?;
-        let (port, rate) = match tail.split_once(':') {
+        let (port, rate) = match tail.rsplit_once(':') {
+            Some((_, raw))
+                if tail.starts_with("/dev/serial/") && !raw.bytes().all(|b| b.is_ascii_digit()) =>
+            {
+                (tail, None)
+            }
             Some((port, raw)) => {
                 let rate = raw.parse::<u32>().map_err(|_| bad())?;
                 if raw != rate.to_string() {
@@ -214,6 +229,7 @@ impl fmt::Display for Target {
     }
 }
 
+#[cfg(windows)]
 fn valid_port(port: &str) -> bool {
     port.strip_prefix("COM")
         .and_then(|n| n.parse::<u16>().ok())
@@ -221,6 +237,7 @@ fn valid_port(port: &str) -> bool {
 }
 
 // 列挙だけでファームウェアは判断できない。シリアルポートを開かずに OS の属性を返す。
+#[cfg(windows)]
 fn ports(detected: Vec<serialport::SerialPortInfo>) -> Vec<Port> {
     let mut ports = Vec::new();
     for info in detected {
@@ -253,6 +270,7 @@ fn ports(detected: Vec<serialport::SerialPortInfo>) -> Vec<Port> {
     ports
 }
 
+#[cfg(windows)]
 pub(super) fn list() -> Result<Vec<Port>> {
     serialport::available_ports()
         .map(ports)
@@ -274,7 +292,10 @@ impl Device {
         let port = match target {
             Target::Mock => None,
             #[cfg(target_os = "linux")]
-            Target::Serial(_) => return Err(invalid("Linux で未対応の入力機器です")),
+            Target::Serial(s) => Some(
+                usb::open(s)
+                    .map_err(|e| Error::new(crate::Code::DeviceError, format!("{name}: {e}")))?,
+            ),
             #[cfg(windows)]
             Target::Serial(s) => Some(
                 serialport::new(&s.port, s.baud_rate())
@@ -389,6 +410,7 @@ mod tests {
     use super::{Protocol::*, *};
     use crate::input::Dpad;
 
+    #[cfg(windows)]
     #[test]
     fn detected_ports_have_no_inferred_protocol_and_keep_usb_metadata() {
         use serialport::{SerialPortInfo, SerialPortType::*, UsbPortInfo};
@@ -504,6 +526,64 @@ mod tests {
             assert_eq!(encode(ThreeDs, &state)[1], ds);
         }
     }
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_serial_paths_and_rate_suffix() {
+        for name in [
+            "ch552:/dev/ttyACM0",
+            "pokecon:/dev/ttyUSB10:115200",
+            "3ds:/dev/serial/by-id/usb-ACME_1-if00-port0",
+            "3ds:/dev/serial/by-path/pci-0000:00:14.0-usb-0:3:1.0-port0:19200",
+            "ch552:/dev/serial/by-path/platform-x-usb-0:4:1.0",
+        ] {
+            let target = Target::try_from(name.to_owned()).unwrap();
+            assert_eq!(target.to_string(), name);
+        }
+        for path in [
+            "COM6",
+            "/dev/ttyS0",
+            "/dev/ttyUSB",
+            "/dev/ttyUSB-1",
+            "/dev/ttyACM1\n",
+            "/dev/pts/0",
+            "/dev/serial/by-id/..",
+            "/dev/serial/by-path/",
+            "/dev/serial/by-id/foo/../ttyACM1",
+            "/dev/serial/by-id/a\0b",
+            "/dev/null",
+        ] {
+            assert!(
+                Target::serial("ch552", path.into(), None).is_err(),
+                "{path}"
+            );
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn pseudo_terminal_receives_press_and_neutral_for_each_protocol() {
+        use serialport::SerialPort;
+        use std::io::Read;
+        for protocol in [Ch552, PokeCon, ThreeDs] {
+            let (mut reader, writer) = serialport::TTYPort::pair().unwrap();
+            reader
+                .set_timeout(std::time::Duration::from_secs(1))
+                .unwrap();
+            let mut dev = Device::open(&Target::Mock).unwrap();
+            dev.protocol = protocol;
+            dev.port = Some(Box::new(writer));
+            let mut pressed = State::default();
+            pressed.buttons.insert("A".into());
+            for state in [State::default(), pressed, State::default()] {
+                dev.send(&state).1.unwrap();
+                let expected = encode(protocol, &state);
+                let mut frame = vec![0; expected.len()];
+                reader.read_exact(&mut frame).unwrap();
+                assert_eq!(frame, expected);
+            }
+        }
+    }
+
     #[test]
     fn explicit_baud_rates() {
         for (protocol, allowed) in [
@@ -513,13 +593,24 @@ mod tests {
         ] {
             for rate in [0, 9600, 19200, 38400, 57600, 115200, 230400] {
                 assert_eq!(
-                    Target::serial(protocol, "COM1".into(), Some(rate)).is_ok(),
+                    Target::serial(
+                        protocol,
+                        if cfg!(windows) {
+                            "COM1"
+                        } else {
+                            "/dev/ttyACM1"
+                        }
+                        .into(),
+                        Some(rate)
+                    )
+                    .is_ok(),
                     allowed.contains(&rate),
                     "{protocol} {rate}"
                 );
             }
         }
     }
+    #[cfg(windows)]
     #[test]
     fn ports_are_explicit_and_baud_rates_match_firmware() {
         for (name, protocol, baud) in [

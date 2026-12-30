@@ -132,7 +132,12 @@ def check_serial(connect):
         (mcp, {"kind": "input", "device": "mock"}),
     ]:
         schema.validate(mock)
-        for port in ["COM01", "COM1\n", "COM1:9600"]:
+        for port in ["/dev/ttyUSB0", "/dev/ttyACM12", "/dev/serial/by-id/usb-iota", "/dev/serial/by-path/pci-0:1.0"]:
+            serial = {"port": port, "protocol": "3ds", "baud_rate": 115200}
+            if schema is mcp:
+                serial["kind"] = "input"
+            schema.validate(serial)
+        for port in ["COM01", "COM1\n", "COM1:9600", "/dev/ttyS0", "/dev/ttyUSB0\n", "/dev/serial/by-id/..", "/dev/serial/by-path/a/b"]:
             serial = {"port": port, "protocol": "3ds"}
             if schema is mcp:
                 serial["kind"] = "input"
