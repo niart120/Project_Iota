@@ -233,7 +233,7 @@ async fn mcp_tool_policies_and_unknown_arguments() {
 
 #[tokio::test]
 async fn mcp_capture_keeps_timing_out_of_content() {
-    let (_, r, input_worker) = fixture();
+    let (s, r, input_worker) = fixture();
     for kind in ["input", "video"] {
         request(
             &r,
@@ -244,6 +244,8 @@ async fn mcp_capture_keeps_timing_out_of_content() {
         )
         .await;
     }
+    // 接続成功時にはまだ最初の画像が届いていない場合がある。
+    s.media.snapshot(Some(0), 1_000_000).await.unwrap();
     let result = tool(
         &r,
         "act_and_observe",
