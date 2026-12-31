@@ -18,7 +18,9 @@ fn a_missing_adapter_never_selects_another_encoder() {
 /// than skipping it.
 fn advertised(codec: Codec, qp: Qp) -> Option<Rate> {
 	let _com = ComGuard::new().ok()?;
-	let (transform, _) = enumerate_encoder(OutputFormat::for_codec(codec).subtype, None).ok()?;
+	let (_active, transform) = enumerate_encoder(OutputFormat::for_codec(codec).subtype, None, |t, _, active| {
+		Ok((active, t))
+	}).ok()?;
 	let codec_api = transform.cast::<ICodecAPI>().ok()?;
 	Some(Rate::probe(&codec_api, qp).expect("the MFT refused the QP bounds"))
 }

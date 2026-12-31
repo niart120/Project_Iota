@@ -34,8 +34,8 @@ use windows::Win32::Foundation::{S_OK, VARIANT_BOOL, VARIANT_TRUE};
 use windows::Win32::Graphics::Direct3D11::{ID3D11Device, ID3D11Texture2D};
 use windows::Win32::Media::MediaFoundation::{
 	CODECAPI_AVEncCommonBufferSize, CODECAPI_AVEncCommonMaxBitRate, CODECAPI_AVEncCommonMeanBitRate,
-	CODECAPI_AVEncCommonRateControlMode, CODECAPI_AVEncMPVGOPSize, CODECAPI_AVEncVideoForceKeyFrame,
-	CODECAPI_AVEncVideoMaxQP, CODECAPI_AVEncVideoMinQP, CODECAPI_AVLowLatencyMode, ICodecAPI, IMFDXGIDeviceManager,
+	CODECAPI_AVEncCommonRateControlMode, CODECAPI_AVEncMPVDefaultBPictureCount, CODECAPI_AVEncMPVGOPSize, CODECAPI_AVEncVideoForceKeyFrame,
+	CODECAPI_AVEncVideoMaxQP, CODECAPI_AVEncVideoMinQP, CODECAPI_AVLowLatencyMode, ICodecAPI, IMFActivate, IMFDXGIDeviceManager,
 	IMFMediaBuffer, IMFMediaEvent, IMFMediaEventGenerator, IMFMediaType, IMFSample, IMFTransform,
 	METransformDrainComplete, METransformHaveOutput, METransformNeedInput, MF_E_NO_EVENTS_AVAILABLE,
 	MF_E_TRANSFORM_NEED_MORE_INPUT, MF_E_TRANSFORM_STREAM_CHANGE, MF_EVENT_FLAG_NO_WAIT, MF_EVENT_FLAG_NONE,
@@ -82,7 +82,20 @@ const MIN_QP: u8 = 24;
 /// frames is what VA-API and NVENC hold to.
 const BUFFER_FRAMES: u32 = 3;
 
+// Shut down the async MFT before releasing its interfaces, including on a failed open.
+struct ActiveMft(IMFActivate);
+
+impl Drop for ActiveMft {
+	fn drop(&mut self) {
+		// SAFETY: only created after activation, dropped before the COM guard.
+		if let Err(error) = unsafe { self.0.ShutdownObject() } {
+			tracing::warn!(%error, "encoder MFT shutdown failed");
+		}
+	}
+}
+
 pub(crate) struct MediaFoundation {
+	_active: ActiveMft,
 	transform: IMFTransform,
 	events: IMFMediaEventGenerator,
 	codec_api: ICodecAPI,
@@ -118,7 +131,7 @@ pub(crate) struct MediaFoundation {
 	ready: VecDeque<Encoded>,
 	/// Kept alive for the MFT's lifetime once a texture frame binds a device.
 	_manager: Option<IMFDXGIDeviceManager>,
-	_com: ComGuard,
+	_com: std::sync::Arc<ComGuard>,
 }
 
 /// Where the MFT stands.
@@ -164,9 +177,20 @@ impl MediaFoundation {
 			));
 		}
 		let format = OutputFormat::for_codec(config.codec);
-		let com = ComGuard::new()?;
-		let (transform, mft) = enumerate_encoder(format.subtype, config.adapter_luid)?;
+		let com = std::sync::Arc::new(ComGuard::new()?);
+		enumerate_encoder(format.subtype, config.adapter_luid, |transform, mft, active| {
+			Self::try_open(config, transform, mft, active, com.clone())
+		})
+	}
 
+	fn try_open(
+		config: &Config,
+		transform: IMFTransform,
+		mft: String,
+		active: ActiveMft,
+		com: std::sync::Arc<ComGuard>,
+	) -> Result<Box<dyn Backend>, Error> {
+		let format = OutputFormat::for_codec(config.codec);
 		// Unlock the async interface before any other use (hardware MFTs are async).
 		let attrs = unsafe { transform.GetAttributes().map_err(|e| mf_err("MFT GetAttributes", e))? };
 		unsafe {
@@ -184,6 +208,7 @@ impl MediaFoundation {
 		let rate = Rate::probe(&codec_api, config.qp)?;
 
 		let encoder = Self {
+			_active: active,
 			transform,
 			events,
 			codec_api,
@@ -301,6 +326,9 @@ impl MediaFoundation {
 	fn configure_codec_api(&self) -> Result<(), Error> {
 		// Low latency: no B-frames / lookahead, so output tracks input closely.
 		self.set_codec(&CODECAPI_AVLowLatencyMode, variant_bool(true))?;
+		if supports(&self.codec_api, &CODECAPI_AVEncMPVDefaultBPictureCount) {
+			self.require(&CODECAPI_AVEncMPVDefaultBPictureCount, 0, "B-picture count")?;
+		}
 		self.set_codec(&CODECAPI_AVEncMPVGOPSize, variant_u32(self.gop))?;
 
 		// The rate controls the MFT advertised at open: refusing one now would
@@ -1080,9 +1108,13 @@ fn buffer_bytes(bitrate: u32, framerate: crate::FrameRate) -> u32 {
 	bytes.clamp(1, u64::from(u32::MAX)) as u32
 }
 
-/// Pick a hardware encoder MFT (NV12 in, `subtype` out) on the export adapter, if
-/// any, returning it with its friendly name.
-fn enumerate_encoder(subtype: GUID, adapter_luid: Option<u64>) -> Result<(IMFTransform, String), Error> {
+/// Keep the OS order and adapter filter. Activation alone does not prove that
+/// the hardware accepts the requested output type.
+fn enumerate_encoder<T>(
+	subtype: GUID,
+	adapter_luid: Option<u64>,
+	mut open: impl FnMut(IMFTransform, String, ActiveMft) -> Result<T, Error>,
+) -> Result<T, Error> {
 	let input = MFT_REGISTER_TYPE_INFO {
 		guidMajorType: MFMediaType_Video,
 		guidSubtype: MFVideoFormat_NV12,
@@ -1125,28 +1157,32 @@ fn enumerate_encoder(subtype: GUID, adapter_luid: Option<u64>) -> Result<(IMFTra
 	// SAFETY: MFTEnum2 returned count owned activation pointers. Take all of
 	// them, including those after the first success, before freeing the array.
 	let entries = unsafe { std::slice::from_raw_parts_mut(activates, count as usize) };
-	let mut transform = None;
-	for activate in entries.iter_mut().filter_map(Option::take) {
-		if transform
-			.as_ref()
-			.is_none_or(|(result, _): &(Result<_, _>, _)| result.is_err())
-		{
-			// A name is only for logs, so an MFT without one still encodes.
-			// SAFETY: the activation object is live and COM is initialized at open.
-			let name = unsafe { allocated_string(&activate, &MFT_FRIENDLY_NAME_Attribute) }
-				.unwrap_or_else(|_| "unnamed MFT".into());
-			transform = Some((unsafe { activate.ActivateObject::<IMFTransform>() }, name));
-		}
-	}
-	// SAFETY: all COM references have been released from this task-allocated array.
+	let candidates: Vec<_> = entries.iter_mut().filter_map(Option::take).collect();
+	// SAFETY: all activation references have moved out of the task-allocated array.
 	unsafe {
 		windows::Win32::System::Com::CoTaskMemFree(Some(activates as *const std::ffi::c_void));
 	}
 
-	let (transform, name) =
-		transform.ok_or_else(|| Error::codec(anyhow::anyhow!("no encoder activation object{}", adapter())))?;
-	let transform = transform.map_err(|e| mf_err(&format!("activate encoder MFT {name:?}{}", adapter()), e))?;
-	Ok((transform, name))
+	let mut failures = Vec::new();
+	for activate in candidates {
+		// SAFETY: COM is initialized and the activation object is live.
+		let name = unsafe { allocated_string(&activate, &MFT_FRIENDLY_NAME_Attribute) }
+			.unwrap_or_else(|_| "unnamed MFT".into());
+		// SAFETY: the encoder owns the activated object until shutdown.
+		let result = unsafe { activate.ActivateObject::<IMFTransform>() }
+			.map_err(|e| mf_err("activate encoder", e))
+			.and_then(|transform| open(transform, name.clone(), ActiveMft(activate)));
+		match result {
+			Ok(encoder) => return Ok(encoder),
+			Err(error) => {
+				tracing::debug!(%name, %error, "encoder MFT rejected, trying next candidate");
+				failures.push(format!("{name}: {error}"));
+			}
+		}
+	}
+	Err(Error::codec(anyhow::anyhow!(
+		"no usable encoder MFT{}: {}", adapter(), failures.join("; ")
+	)))
 }
 
 /// The Media Foundation output type for a codec: the format subtype enumerated
