@@ -656,7 +656,7 @@ async fn stalled_reader_loses_only_its_stream_while_input_and_video_continue() {
     let (app, router, input) = crate::tests::fixture();
     app.input.connect(crate::input::Target::Mock).await.unwrap();
     let (video, worker) = reserve(&app.media, Kind::Video, "mock");
-    video.track.h264.mock_encoder();
+    video.track.encoder.mock_encoder();
     video.track.open(Format::Video {
         width: 1920,
         height: 1080,
@@ -773,7 +773,7 @@ async fn shared_source_timeout_then_failure_preserves_input_and_ends_only_affect
     let worker = worker.unwrap();
     v.source.open_ponkan();
     let before = video_status(&r).await;
-    v.track.h264.mock_encoder();
+    v.track.encoder.mock_encoder();
     let mut samples = stream(&r, "audio").await;
     let pixels = Bytes::from(vec![0; 400 * 480 * 3]);
     v.track.push(now(), pixels.clone());
@@ -807,7 +807,7 @@ async fn shared_source_timeout_then_failure_preserves_input_and_ends_only_affect
     let stale = tool(&r, "observe", json!({})).await;
     let problem = mcp_problem(&stale);
     assert_eq!(problem["code"], "no_frame");
-    next.track.h264.mock_encoder();
+    next.track.encoder.mock_encoder();
     let new_pixels = Bytes::from(vec![1; pixels.len()]);
     next.track.push(now(), new_pixels.clone());
     let mut reopened = stream(&r, "video").await;
@@ -838,7 +838,7 @@ async fn shared_source_timeout_then_failure_preserves_input_and_ends_only_affect
 async fn unavailable_encoder_only_fails_the_stream() {
     let (app, router, input) = crate::tests::fixture();
     let (v, worker) = reserve(&app.media, Kind::Video, "mock");
-    v.track.h264.fail_encoder();
+    v.track.encoder.fail_encoder();
     v.track.open(Format::Video {
         width: 2,
         height: 2,

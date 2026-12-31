@@ -8,7 +8,7 @@
 
 更新時は配布元の .crate と比較し、上記ファイルと [テスト用の起動処理](moq-video/src/encode/backend/mediafoundation/tests.rs) の差分を確認する。上流が同じ条件で候補を再試行できる場合はパッチの要否を見直す。
 
-Windows で `cargo test --locked reopen_hardware_encoder_with_cpu_i420 -- --ignored --nocapture` を実行する。先頭候補が出力設定を拒否する複数 GPU 機では、後続のエンコーダーで合成 I420 を圧縮し、解放後に再度起動できることを確認する。
+Windows では `cargo test --locked hardware_encoder_with_cpu_i420 -- --ignored --nocapture --test-threads=1` で H.264 と H.265 を検証する。先頭候補が出力設定を拒否する複数 GPU 機では、後続のエンコーダーで合成 I420 を圧縮し、解放後に再度起動できることを確認する。
 
 ## 配布時の表示
 

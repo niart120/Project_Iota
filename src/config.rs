@@ -176,13 +176,15 @@ impl Config {
 pub enum Codec {
     #[default]
     H264,
+    H265,
 }
 impl TryFrom<String> for Codec {
     type Error = &'static str;
     fn try_from(value: String) -> Result<Self, Self::Error> {
         match value.as_str() {
             "h264" => Ok(Self::H264),
-            _ => Err("video_stream.codec は h264 を指定してください"),
+            "h265" => Ok(Self::H265),
+            _ => Err("video_stream.codec は h264 または h265 を指定してください"),
         }
     }
 }

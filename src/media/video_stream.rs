@@ -1,18 +1,17 @@
 //! 同じ接続世代の読者はエンコーダーを共有する。遅れた読者は次のキーフレームから再開する。
 use super::*;
+use crate::config::Codec;
+mod mp4;
 #[cfg(windows)]
 pub(super) mod native;
 #[cfg(test)]
 mod tests;
-use moq_mux::{
-    codec::h264,
-    container::{Frame as Sample, fmp4::Muxer},
-};
-use moq_net::{Timescale, Timestamp, bandwidth::Rate};
+use moq_net::{Timestamp, bandwidth::Rate};
 use moq_video::{
     Color, FrameRate, I420, Size, Surface,
     encode::{Backend, Config, Encoder},
 };
+use mp4::Mp4;
 use std::{
     collections::VecDeque,
     sync::atomic::{AtomicBool, Ordering},
@@ -49,26 +48,26 @@ fn join(tx: broadcast::Sender<Fragment>) -> Option<broadcast::Receiver<Fragment>
 }
 
 fn receiver(track: Arc<Track>, video: Video, log: Arc<Log>) -> broadcast::Receiver<Fragment> {
-    let mut sender = track.h264.sender.lock().unwrap();
+    let mut sender = track.encoder.sender.lock().unwrap();
     if let Some(rx) = sender
         .as_ref()
         .and_then(|weak| weak.upgrade())
         .and_then(join)
     {
-        track.h264.cut.store(true, Ordering::Relaxed);
+        track.encoder.cut.store(true, Ordering::Relaxed);
         rx
     } else {
         let (tx, rx) = broadcast::channel(4);
         *sender = Some(tx.downgrade());
         let source = track.clone();
         #[cfg(test)]
-        if let Some(mock) = track.h264.mock.get() {
+        if let Some(mock) = track.encoder.mock.get() {
             mock.start(source, tx);
             return rx;
         }
         tokio::task::spawn_blocking(move || {
             if let Err(e) = encode(source, video, tx) {
-                log.error(format_args!("H.264 配信を終了しました: {e}"));
+                log.error(format_args!("映像配信を終了しました: {e}"));
             }
         });
         rx
@@ -96,7 +95,7 @@ async fn start(
                 Err(RecvError::Closed) => {
                     return Err(Error::new(
                         crate::Code::DeviceError,
-                        "H.264 配信を開始できません",
+                        "映像配信を開始できません",
                     ));
                 }
                 _ => (),
@@ -107,7 +106,7 @@ async fn start(
     .map_err(|_| {
         Error::new(
             crate::Code::DeviceError,
-            "H.264 配信の開始がタイムアウトしました",
+            "映像配信の開始がタイムアウトしました",
         )
     })??;
     Ok(async_stream::stream! {
@@ -161,20 +160,18 @@ fn convert(frame: &Frame) -> EncodeResult<moq_video::Frame> {
 fn encode(track: Arc<Track>, video: Video, tx: broadcast::Sender<Fragment>) -> EncodeResult<()> {
     let mut config = Config::new(video.width, video.height, FrameRate::from_f64(video.fps)?);
     config.backend = Backend::Hardware;
-    config.codec = match video.stream.codec {
-        crate::config::Codec::H264 => moq_video::encode::Codec::H264,
-    };
+    config.codec = video.stream.codec.into();
     config.bitrate = Some(Rate::from_bps(video.stream.bitrate_bps.into()));
     config.color = Some(Color::BT709);
     #[cfg(windows)]
-    let feed = track.h264.native.get();
+    let feed = track.encoder.native.get();
     #[cfg(windows)]
     if let Some(feed) = feed {
         config.color = Some(feed.color);
     }
     config.join = Duration::from_secs(1);
     let mut encoder = Encoder::new(&config)?;
-    let mut mp4 = Mp4::new(video.fps)?;
+    let mut mp4 = Mp4::new(video.fps, video.stream.codec)?;
     let mut cursor = 0;
     let mut pending = VecDeque::new();
     let max_pending = (video.fps.ceil() as usize).clamp(2, 240);
@@ -221,9 +218,9 @@ fn encode(track: Arc<Track>, video: Video, tx: broadcast::Sender<Fragment>) -> E
         let Some((seq, at_us, input)) = next else {
             continue;
         };
-        if track.h264.cut.swap(false, Ordering::Relaxed)
+        if track.encoder.cut.swap(false, Ordering::Relaxed)
             && encoder.applied().cut
-            && mp4.mux.is_some()
+            && mp4.started()
         {
             encoder.cut()?;
         }
@@ -242,7 +239,7 @@ fn encode(track: Arc<Track>, video: Video, tx: broadcast::Sender<Fragment>) -> E
             }
             let (n, at) = pending.pop_front().ok_or("未投入の出力")?;
             if output.timestamp != at {
-                return Err("H.264 の出力時刻が入力順と一致しません".into());
+                return Err("圧縮後の出力時刻が入力順と一致しません".into());
             }
             if tx.send(mp4.fragment(n as u32, output)?).is_err() {
                 return Ok(());
@@ -252,48 +249,11 @@ fn encode(track: Arc<Track>, video: Video, tx: broadcast::Sender<Fragment>) -> E
     Ok(())
 }
 
-struct Mp4 {
-    avc: h264::Avc1,
-    fps: f64,
-    duration: Timestamp,
-    mux: Option<(Muxer, Bytes)>,
-}
-impl Mp4 {
-    fn new(fps: f64) -> EncodeResult<Self> {
-        // 次の画像を待たず、表示時間だけを公称周期から µs 単位に丸める。
-        Ok(Self {
-            avc: h264::Avc1::new(),
-            fps,
-            duration: Timestamp::from_micros((1_000_000.0 / fps).round() as u64)?,
-            mux: None,
-        })
-    }
-    fn fragment(
-        &mut self,
-        sequence: u32,
-        output: moq_video::encode::Encoded,
-    ) -> EncodeResult<Fragment> {
-        let payload = self
-            .avc
-            .transform(output.payload)?
-            .ok_or("AVC サンプルなし")?;
-        if self.mux.is_none() {
-            let mut info = h264::config(self.avc.avcc().ok_or("avcC なし")?)?;
-            info.framerate = Some(self.fps);
-            let m = Muxer::video(&info)?.with_timescale(Timescale::MICRO)?;
-            let init = m.init()?.ok_or("初期化セグメントなし")?;
-            self.mux = Some((m, init));
+impl From<Codec> for moq_video::encode::Codec {
+    fn from(codec: Codec) -> Self {
+        match codec {
+            Codec::H264 => Self::H264,
+            Codec::H265 => Self::H265,
         }
-        let (m, init) = self.mux.as_ref().unwrap();
-        let key = output.keyframe;
-        let sample = Sample::new(output.timestamp, payload)
-            .with_keyframe(key)
-            .with_duration(self.duration);
-        let bytes = m.fragment(sequence, &[sample], None)?;
-        Ok(Fragment {
-            init: init.clone(),
-            key,
-            bytes,
-        })
     }
 }

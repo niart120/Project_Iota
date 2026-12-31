@@ -4,9 +4,9 @@ mod alsa_capture;
 #[cfg_attr(target_os = "linux", path = "media/v4l2.rs")]
 mod camera;
 mod convert;
-mod h264;
 mod mock;
 mod modes;
+mod video_stream;
 pub(crate) use modes::generic as generic_video;
 pub use modes::{VideoMode, VideoModes};
 mod pcm;
@@ -578,7 +578,7 @@ impl Media {
             ));
         }
         if let StreamFormat::Video(video) = format {
-            let stream = h264::subscribe(
+            let stream = video_stream::subscribe(
                 track,
                 video,
                 Duration::from_micros(self.timeout_us as u64),

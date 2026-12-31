@@ -1358,7 +1358,8 @@
             "codec": {
               "default": "h264",
               "enum": [
-                "h264"
+                "h264",
+                "h265"
               ],
               "type": "string"
             },
@@ -1979,7 +1980,8 @@
             "codec": {
               "default": "h264",
               "enum": [
-                "h264"
+                "h264",
+                "h265"
               ],
               "type": "string"
             },
@@ -3588,7 +3590,8 @@
             "codec": {
               "default": "h264",
               "enum": [
-                "h264"
+                "h264",
+                "h265"
               ],
               "type": "string"
             },

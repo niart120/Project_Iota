@@ -36,7 +36,10 @@ impl IntoResponses for Stream {
 pub(super) struct VideoStream;
 impl IntoResponses for VideoStream {
     fn responses() -> Responses {
-        stream("video/mp4", "H.264 映像の連続配信（fragmented MP4）。")
+        stream(
+            "video/mp4",
+            "H.264 または H.265 映像の連続配信（fragmented MP4）。",
+        )
     }
 }
 fn stream(content_type: &str, description: &str) -> Responses {

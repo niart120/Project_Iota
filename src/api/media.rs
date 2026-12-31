@@ -130,7 +130,7 @@ async fn video_format(State(s): State<App>, _: Args<Empty>) -> Result<Json<media
 
 /// 映像の連続配信を受け取る
 ///
-/// H.264 の fragmented MP4。初期化セグメント（ftyp、moov）に続き、キーフレームから映像 1 枚ごとの moof と mdat を送る。各ボックスの長さを読み、HTTP チャンク境界には依存しない。再生時刻は取得時刻に基づく。遅れた場合は次のキーフレームから再開する。
+/// H.264（既定）または H.265 の fragmented MP4。初期化セグメント（ftyp、moov）に続き、キーフレームから映像 1 枚ごとの moof と mdat を送る。各ボックスの長さを読み、HTTP チャンク境界には依存しない。再生時刻は取得時刻に基づく。遅れた場合は次のキーフレームから再開する。
 ///
 /// ハードウェア圧縮を開始できない場合は 503 device_error。正確な画素値は /video/observe の raw で取得する。終了時や 409 format_changed では接続状態と形式を再取得する。
 #[utoipa::path(

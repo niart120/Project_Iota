@@ -1,6 +1,6 @@
 //! Media Foundation の非同期 Source Reader。未着のフレームを待たずに切断できる。
 use super::convert::{self, Color, Pixel};
-use super::h264::native::Tap;
+use super::video_stream::native::Tap;
 use super::{Device, Format, Sink, VideoMode, modes::NativeMode, win};
 use bytes::Bytes;
 use std::{

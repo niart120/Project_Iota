@@ -184,7 +184,7 @@ finally:
 
 ### 映像配信の受信と画素の取得
 
-HTTP API 3.0.0 の `GET video/stream` は H.264 の fragmented MP4 を返します。BGR24 を固定長で読んでいたクライアントは [MP4 の受信例](media.md#ストリームの受信例) に従って復号してください。FFmpeg は入力形式を自動判定できるので、`-f rawvideo`、画素形式、寸法、フレームレートの入力指定を外します。
+HTTP API 3.0.0 の `GET video/stream` は H.264（既定）または H.265 の fragmented MP4 を返します。復号前に `video/format` の `codec` と MP4 の初期化セグメントを確認してください。BGR24 を固定長で読んでいたクライアントは [MP4 の受信例](media.md#ストリームの受信例) に従って復号してください。FFmpeg は入力形式を自動判定できるので、`-f rawvideo`、画素形式、寸法、フレームレートの入力指定を外します。
 
 正確な画素値が必要なときは `POST video/observe` に `{"format":"raw"}` を送り、次からは前回の `X-Iota-At-Us` を `after_us` に、待機上限を `wait_us` に指定します。最新画像を返すため、全フレームの取得は保証しません。
 

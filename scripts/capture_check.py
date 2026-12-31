@@ -71,7 +71,7 @@ def check_format(kind, fmt, generations):
     if kind == "video":
         assert (
             fmt["pixel_format"] == "bgr24"
-            and fmt["codec"] == "h264" and fmt["bitrate_bps"] > 0
+            and fmt["codec"] in ("h264", "h265") and fmt["bitrate_bps"] > 0
             and min(fmt["width"], fmt["height"], fmt["fps"]) > 0
         )
         return None

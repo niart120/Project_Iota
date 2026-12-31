@@ -21,6 +21,7 @@ pub(in crate::media) struct Tap {
 pub(super) struct Feed {
     pub tx: broadcast::WeakSender<Raw>,
     pub color: Color,
+    scale_to_limited: bool,
     size: Size,
 }
 
@@ -43,16 +44,20 @@ impl Tap {
             YuvStandardMatrix::Bt709 => Color::BT709,
             _ => return None,
         };
-        if color.range == YuvRange::Full {
+        // HEVC MFT にはフルレンジ指定を無視して画素値だけをそのまま送るものがある。
+        let scale_to_limited =
+            color.range == YuvRange::Full && matches!(track.stream.codec, Codec::H265);
+        if color.range == YuvRange::Full && !scale_to_limited {
             space.range = moq_video::color::Range::Full;
         }
         let (tx, _) = broadcast::channel(1);
         let feed = Feed {
             tx: tx.downgrade(),
             color: space,
+            scale_to_limited,
             size: Size::new(width, height),
         };
-        track.h264.native.set(feed).ok()?;
+        track.encoder.native.set(feed).ok()?;
 
         Some(Self {
             tx,
@@ -86,7 +91,18 @@ impl Tap {
 
 impl Feed {
     pub(super) fn prepare(&self, raw: Raw) -> EncodeResult<moq_video::Frame> {
-        let surface = Surface::I420(I420::new(self.size, raw.data.into())?.with_color(self.color));
+        let mut data = Vec::from(raw.data);
+        if self.scale_to_limited {
+            let (y, uv) = data.split_at_mut((self.size.width * self.size.height) as usize);
+            // Y は 16..235、U と V は 16..240 に丸める。中立色の 128 は維持する。
+            for v in y {
+                *v = 16 + ((u16::from(*v) * 219 + 127) / 255) as u8;
+            }
+            for v in uv {
+                *v = 16 + ((u16::from(*v) * 224 + 127) / 255) as u8;
+            }
+        }
+        let surface = Surface::I420(I420::new(self.size, data)?.with_color(self.color));
         Ok(moq_video::Frame::new(
             Timestamp::from_micros(raw.at.try_into()?)?,
             surface,
@@ -201,55 +217,47 @@ fn scalar(src: &[u8], size: Size) -> Vec<u8> {
 }
 
 #[test]
-#[ignore = "Windows の H.264 ハードウェアエンコーダーで 1080p60 を検証"]
-fn reopen_hardware_encoder_with_cpu_i420() -> EncodeResult<()> {
-    let mut config = Config::new(1920, 1080, FrameRate::new(60, 1)?);
-    config.backend = Backend::Hardware;
-    config.bitrate = Some(Rate::from_bps(16_000_000));
-    config.color = Some(Color::BT709);
-    let size = Size::new(1920, 1080);
-    for _ in 0..2 {
-        let mut mp4 = Mp4::new(60.)?;
-        let mut starts = VecDeque::new();
-        let mut encode_us = Vec::new();
-        let mut mux_us = Vec::new();
-        let mut encoder = Encoder::new(&config)?;
-        eprintln!("{} {:?}", encoder.name(), encoder.applied());
-        let mut count = 0;
-        for i in 0..120 {
-            let mut data = vec![128; I420::len(size)?];
-            data[..1920 * 1080].fill(60 + i as u8);
-            let surface = Surface::I420(I420::new(size, data)?.with_color(Color::BT709));
-            let frame = moq_video::Frame::new(Timestamp::from_micros(i * 16_667)?, surface);
-            starts.push_back(Instant::now());
-            encoder.encode(&frame)?;
-            if i == 119 {
-                encoder.flush()?;
-            }
-            while let Some(encoded) = encoder.receive()? {
-                let ready = Instant::now();
-                encode_us.push(
-                    ready
-                        .duration_since(starts.pop_front().unwrap())
-                        .as_micros(),
-                );
-                assert!(!encoded.payload.is_empty());
-                assert!(count > 0 || encoded.keyframe);
-                assert_eq!(encoded.timestamp, Timestamp::from_micros(count * 16_667)?);
-                let fragment = mp4.fragment(count as u32 + 1, encoded)?;
-                mux_us.push(ready.elapsed().as_micros());
-                assert_eq!(&fragment.init[4..8], b"ftyp");
-                assert_eq!(&fragment.bytes[4..8], b"moof");
-                count += 1;
-            }
-        }
-        assert_eq!(count, 120);
-        for (name, mut samples) in [("encode", encode_us), ("mux", mux_us)] {
-            samples.sort_unstable();
-            eprintln!("{name} (us) median={} p95={}", samples[59], samples[113]);
-        }
+fn full_range_is_preserved_for_avc_and_scaled_for_hevc() {
+    use moq_video::color::Range;
+    for (codec, input, range, expected) in [
+        (
+            Codec::H264,
+            YuvRange::Full,
+            Range::Full,
+            [0, 128, 255, 16, 0, 255],
+        ),
+        (
+            Codec::H265,
+            YuvRange::Full,
+            Range::Limited,
+            [16, 126, 235, 30, 16, 240],
+        ),
+        (
+            Codec::H265,
+            YuvRange::Limited,
+            Range::Limited,
+            [0, 128, 255, 16, 0, 255],
+        ),
+    ] {
+        let mut track = Track::new(1, 0);
+        track.stream.codec = codec;
+        let track = Arc::new(track);
+        let color = convert::Color {
+            range: input,
+            ..Default::default()
+        };
+        let tap = Tap::open(&track, Pixel::Nv12, color, 2, 2).unwrap();
+        let feed = track.encoder.native.get().unwrap();
+        let mut rx = tap.tx.subscribe();
+        tap.publish(1, &[0, 128, 255, 16, 0, 255], Bytes::from_static(&[0; 12]));
+        let frame = feed.prepare(rx.try_recv().unwrap()).unwrap();
+        let Surface::I420(image) = frame.surface else {
+            panic!()
+        };
+        assert_eq!(image.data(), expected);
+        assert_eq!(image.color().unwrap().range, range);
+        assert_eq!(feed.color.range, range);
     }
-    Ok(())
 }
 
 #[test]

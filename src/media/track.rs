@@ -65,7 +65,7 @@ impl Buffer {
 
 pub(super) struct Track {
     pub(super) stream: crate::config::VideoStream,
-    pub(super) h264: h264::Hub,
+    pub(super) encoder: video_stream::Hub,
     pub(super) generation: u64,
     buffer_us: i64,
     pub(super) changed: watch::Sender<()>,
@@ -83,7 +83,7 @@ struct State {
 impl Track {
     pub(super) fn new(generation: u64, buffer_us: i64) -> Self {
         Self {
-            h264: Default::default(),
+            encoder: Default::default(),
             stream: Default::default(),
             generation,
             buffer_us,

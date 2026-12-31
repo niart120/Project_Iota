@@ -20,6 +20,29 @@ fn default_port_with_no_config_or_omitted_port() {
     );
 }
 
+#[tokio::test]
+async fn video_stream_codec_defaults_to_avc_and_accepts_hevc() {
+    let file = tempfile::NamedTempFile::new().unwrap();
+    for (settings, expected) in [("", "h264"), ("codec='h265'", "h265")] {
+        std::fs::write(file.path(), format!("[video_stream]\n{settings}")).unwrap();
+        let c = Config::load(Some(file.path().to_owned())).unwrap();
+        let (s, r, worker) = fixture_with(|config| config.video_stream = c.video_stream);
+        request(
+            &r,
+            "POST",
+            "/api/v1/video/connect",
+            r#"{"device":"mock"}"#,
+            200,
+        )
+        .await;
+        let format = request(&r, "POST", "/api/v1/video/format", "{}", 200).await;
+        assert_eq!(format["codec"], expected);
+        assert_eq!(format["pixel_format"], "bgr24");
+        s.media.shutdown_all().await.unwrap();
+        worker.begin_shutdown().await.unwrap();
+    }
+}
+
 #[test]
 fn video_stream_settings_are_validated_at_startup() {
     let file = tempfile::NamedTempFile::new().unwrap();
