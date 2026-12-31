@@ -104,6 +104,10 @@ HTTP・MCP ともに、外部の生 JSON を共通の検証経路に通してか
 - **機器列挙の共有**: [src/listing.rs](../src/listing.rs) は系統ごとに進行中の列挙スレッドの `watch::Receiver` を保持し、複数要求やタイムアウト後の再要求で OS 列挙を多重起動しません。映像・音声の列挙スレッドは `Weak<Log>` のみを持ち、OS 呼び出しが長引いてもサーバー終了時のログ回収を妨げません。
 - **映像形式列挙の排他**: [src/media/modes.rs](../src/media/modes.rs) は両 OS で機器を一時的に開きます。対象の識別子と列挙処理を接続予約と同じロックで管理し、取得スレッドと同じ機器を二重に開きません。呼び出し側の待機が終わっても列挙中の機器は解放まで保持します。
 
+### 汎用映像の復号・色変換
+
+Windows と Linux は取得時に [共通処理](../src/media/convert.rs) で [入力形式](media.md#汎用映像の入力形式) から BGR24 を生成し、同じフレームを配信と静止画取得で共有します。YUYV と NV12 の色行列・量子化範囲は Windows では `MF_MT_YUV_MATRIX` と `MF_MT_VIDEO_NOMINAL_RANGE`、Linux では `VIDIOC_G_FMT` の `ycbcr_enc` と `quantization` から読み取ります。
+
 ### Linux の取得スレッド
 
 [V4L2](../src/media/v4l2.rs) は `linuxvideo` の単一プレーンストリームと mmap バッファを、[ALSA](../src/media/alsa_capture.rs) は `alsa` の録音用 PCM を各系統の取得スレッドで所有します。待機は最長 20 ms ごとに停止を調べ、読み取りは非ブロッキングで行います。ドライバーの初期化・解放を含む処理全体の期限は共通の世代監視で扱います。
@@ -116,7 +120,7 @@ Windows API（Media Foundation・WASAPI・COM・D3XX）の呼び出しは、[src
 - **確実な解放とエラー結合**: `win::with_cleanup` は `scopeguard::guard` を用いて、正常終了時は解放 API の結果を回収し、解放処理だけの失敗も成功にはしません。取得処理と解放処理の両方が失敗しても最初の `HRESULT` を保持したまま終了 API 名と失敗内容を追記する（`win::finish`）ことで、原因の隠蔽を防いでいます。`panic` の巻き戻し時も解放を試みますが、二次エラーの報告は保証しません。
 - **カメラ（Media Foundation）の所有と解放**:
   - [ActivateObject](https://learn.microsoft.com/en-us/windows/win32/api/mfobjects/nf-mfobjects-imfactivate-activateobject) が成功した時点で終了責任を引き受けます。Source Reader に [MF_SOURCE_READER_DISCONNECT_MEDIASOURCE_ON_SHUTDOWN](https://learn.microsoft.com/en-us/windows/win32/medfound/mf-source-reader-disconnect-mediasource-on-shutdown) を指定し、Reader の破棄後に取得側が `ShutdownObject` を 1 回呼びます。Reader 作成や形式設定の失敗時も同様です。
-  - 形式変換には [Source Reader の映像処理](https://learn.microsoft.com/en-us/windows/win32/medfound/mf-source-reader-enable-advanced-video-processing) を使い、[走査線の間隔](https://learn.microsoft.com/en-us/windows/win32/medfound/mf-mt-default-stride-attribute) を確認して上下の向きを揃えます。映像の取得時刻は `OnReadSample` の冒頭で読み取ります。形式変更通知を伴うフレームは破棄し、出力形式を再照会して従来の形式と異なる場合に取得を終了します。映像コピーで成功した [Lock2DSize](https://learn.microsoft.com/en-us/windows/win32/api/mfobjects/nf-mfobjects-imf2dbuffer2-lock2dsize) または [Lock](https://learn.microsoft.com/en-us/windows/win32/api/mfobjects/nf-mfobjects-imfmediabuffer-lock) に対応する解除を必ず行います。
+  - Source Reader の自動変換を無効にし、指定したネイティブ形式と確定した形式を照合します。[走査線の間隔](https://learn.microsoft.com/en-us/windows/win32/medfound/mf-mt-default-stride-attribute) を確認して上下の向きを揃えます。映像の取得時刻は `OnReadSample` の冒頭で読み取ります。形式変更通知を伴うフレームは破棄し、出力形式を再照会して従来の形式と異なる場合に取得を終了します。映像コピーで成功した [Lock2DSize](https://learn.microsoft.com/en-us/windows/win32/api/mfobjects/nf-mfobjects-imf2dbuffer2-lock2dsize) または [Lock](https://learn.microsoft.com/en-us/windows/win32/api/mfobjects/nf-mfobjects-imfmediabuffer-lock) に対応する解除を必ず行います。
   - 未完了の `ReadSample` は最大 1 件に制限します。停止が読み取り通知に先行した場合は未着のフレームを待たず、後から届いたフレームもコピーしません。停止処理から Source Reader へ追加の操作は要求しません。
   - [コールバックは別スレッドで動き得る](https://learn.microsoft.com/en-us/windows/win32/api/mfreadwrite/nn-mfreadwrite-imfsourcereadercallback)ため、画像コピー中は状態ロックを保持しません。読み取り通知がすでに始まっている場合は、進行中のコピーとバッファ解除の完了を待って結果を回収します。Reader とメディアソースの破棄後は、コールバックの最後の COM 参照が解放されるまで最長 `timeout_us` 待ち、解放中に届いた読み取りエラーも回収します。停止に伴う通常の取消は失敗に数えません。
 - **録音（WASAPI）の所有と解放**:

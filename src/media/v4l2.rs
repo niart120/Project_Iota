@@ -1,6 +1,7 @@
 //! Linux の単一プレーン V4L2 映像。列挙・取得ともデバイスと mmap は呼出側スレッドで解放する。
 use super::{
     Device, Format, Sink, VideoMode,
+    convert::{self, Color, Pixel as Input},
     modes::{NativeMode, Scan},
 };
 use linuxvideo::{
@@ -13,6 +14,82 @@ use rustix::{
     time::Timespec,
 };
 use std::{fs, io};
+
+// linuxvideo 0.3 の PixFormat には色属性の getter がないため、同じ fd の
+// VIDIOC_G_FMT で確定値だけを読む。接続ごとに一度だけ実行する。
+mod color {
+    use super::Color;
+    use rustix::ioctl::{self, Updater, opcode};
+    use yuv::{YuvRange, YuvStandardMatrix};
+
+    // videodev2.h: v4l2_format の union は 200 bytes、64 bit では 8 byte 境界。
+    #[repr(C, align(8))]
+    struct CaptureFormat {
+        kind: u32,
+        padding: u32,
+        // v4l2_pix_format の width から flags まで。
+        prefix: [u32; 9],
+        ycbcr_enc: u32,
+        quantization: u32,
+        rest: [u32; 39],
+    }
+    const _: () = assert!(size_of::<CaptureFormat>() == 208);
+
+    pub(super) fn read(capture: &linuxvideo::VideoCaptureDevice) -> Color {
+        const G_FMT: ioctl::Opcode = opcode::read_write::<CaptureFormat>(b'V', 4);
+        let mut fmt = CaptureFormat {
+            kind: 1, // V4L2_BUF_TYPE_VIDEO_CAPTURE
+            padding: 0,
+            prefix: [0; 9],
+            ycbcr_enc: 0,
+            quantization: 0,
+            rest: [0; 39],
+        };
+        // SAFETY: VIDEO_CAPTURE 用の初期化済み v4l2_format を渡す。
+        // カーネルが書き込む全ビット列を受け入れ、ポインターを保持しない。
+        if unsafe { ioctl::ioctl(capture, Updater::<G_FMT, _>::new(&mut fmt)) }.is_err() {
+            return Color::default();
+        }
+        resolve(fmt.ycbcr_enc, fmt.quantization)
+    }
+
+    fn resolve(encoding: u32, quantization: u32) -> Color {
+        let default = Color::default();
+        Color {
+            matrix: match encoding {
+                1 | 3 | 5 => YuvStandardMatrix::Bt601, // 601, XV601, SYCC
+                2 | 4 => YuvStandardMatrix::Bt709,     // 709, XV709
+                6 => YuvStandardMatrix::Bt2020,
+                8 => YuvStandardMatrix::Smpte240,
+                _ => default.matrix,
+            },
+            range: match quantization {
+                1 => YuvRange::Full,
+                2 => YuvRange::Limited,
+                _ => default.range,
+            },
+        }
+    }
+
+    #[test]
+    fn missing_attributes_fall_back_independently() {
+        assert_eq!(
+            resolve(1, 0),
+            Color {
+                matrix: YuvStandardMatrix::Bt601,
+                range: YuvRange::Limited
+            }
+        );
+        assert_eq!(
+            resolve(0, 1),
+            Color {
+                matrix: YuvStandardMatrix::Bt709,
+                range: YuvRange::Full
+            }
+        );
+        assert_eq!(resolve(0, 0), Color::default());
+    }
+}
 
 const NV12: Pixel = Pixel::from_fourcc(*b"NV12");
 
@@ -58,13 +135,13 @@ pub(super) fn list() -> Result<Vec<Device>, String> {
     Ok(devices)
 }
 
-fn name(pixel: Pixel) -> Option<&'static str> {
+fn input(pixel: Pixel) -> Option<Input> {
     Some(match pixel {
-        Pixel::YUYV => "YUYV",
-        NV12 => "NV12",
-        Pixel::MJPG | Pixel::JPEG => "MJPEG",
-        Pixel::RGB3 => "RGB24",
-        Pixel::BGR3 => "BGR24",
+        Pixel::YUYV => Input::Yuyv,
+        NV12 => Input::Nv12,
+        Pixel::MJPG | Pixel::JPEG => Input::Mjpeg,
+        Pixel::RGB3 => Input::Rgb24,
+        Pixel::BGR3 => Input::Bgr24,
         _ => return None,
     })
 }
@@ -94,7 +171,9 @@ fn candidates(cam: &Camera, filter: &VideoMode) -> io::Result<Vec<(NativeMode, P
     let mut out = Vec::new();
     for format in cam.formats(BufType::VIDEO_CAPTURE) {
         let p = format?.pixel_format();
-        let Some(label) = name(p) else { continue };
+        let Some(label) = input(p).map(Input::name) else {
+            continue;
+        };
         if filter.format.as_deref().is_some_and(|v| v != label) {
             continue;
         }
@@ -171,7 +250,7 @@ fn prepare(
     device: &str,
     mode: &NativeMode,
     pixel: Pixel,
-) -> io::Result<(linuxvideo::stream::ReadStream, u32)> {
+) -> io::Result<(linuxvideo::stream::ReadStream, Input, u32, Color)> {
     let cam = camera(device)?;
     fcntl_setfl(&cam, fcntl_getfl(&cam)? | OFlags::NONBLOCK)?;
     let capture = cam.video_capture(PixFormat::new(mode.width, mode.height, pixel))?;
@@ -183,6 +262,12 @@ fn prepare(
         return Err(invalid("V4L2 が異なる映像形式を選択しました"));
     }
     let stride = actual.bytes_per_line();
+    let input = input(pixel).ok_or_else(|| invalid("未対応の映像形式です"))?;
+    if let Some((row, _)) = input.plane_layout(mode.width, mode.height)
+        && (stride as usize) < row
+    {
+        return Err(invalid("V4L2 の行間隔が不正です"));
+    }
     let n = mode.fps.numerator.get();
     let d = mode.fps.denominator.get();
     let interval = capture.set_frame_interval(Fract::new(d, n))?;
@@ -192,7 +277,12 @@ fn prepare(
     {
         return Err(invalid("V4L2 が異なるフレームレートを選択しました"));
     }
-    Ok((capture.into_stream()?, stride))
+    let color = if matches!(input, Input::Yuyv | Input::Nv12) {
+        color::read(&capture)
+    } else {
+        Color::default()
+    };
+    Ok((capture.into_stream()?, input, stride, color))
 }
 
 fn capture(device: &str, sink: &Sink) -> io::Result<()> {
@@ -202,7 +292,7 @@ fn capture(device: &str, sink: &Sink) -> io::Result<()> {
         if sink.stopped() {
             return Ok(());
         }
-        let (mut stream, stride) = match prepare(device, &mode, pixel) {
+        let (mut stream, pixel, stride, color) = match prepare(device, &mode, pixel) {
             Ok(stream) => stream,
             Err(e)
                 if e.kind() == io::ErrorKind::InvalidInput
@@ -240,7 +330,10 @@ fn capture(device: &str, sink: &Sink) -> io::Result<()> {
                 if frame.is_error() {
                     return Err(invalid("V4L2 が破損フレームを返しました"));
                 }
-                Ok((at, decode(pixel, width, height, stride, &frame)?))
+                Ok((
+                    at,
+                    convert::decode(pixel, width, height, stride, &frame, color)?,
+                ))
             });
             match result {
                 Ok((at, data)) => sink.push(at, data.into()),
@@ -266,90 +359,6 @@ pub(super) fn run(device: &str, sink: &Sink) -> Result<(), String> {
 
 fn invalid(reason: impl ToString) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, reason.to_string())
-}
-
-// V4L2 は行末にパディングを含む。変換後は常に上から詰めた BGR24。
-fn decode(pixel: Pixel, width: u32, height: u32, stride: u32, src: &[u8]) -> io::Result<Vec<u8>> {
-    use yuv::{YuvRange, YuvStandardMatrix};
-    let row = width as usize * 3;
-    let len = row * height as usize;
-    if matches!(pixel, Pixel::MJPG | Pixel::JPEG) {
-        use zune_jpeg::{
-            JpegDecoder,
-            zune_core::{bytestream::ZCursor, colorspace::ColorSpace, options::DecoderOptions},
-        };
-        let options = DecoderOptions::default()
-            .set_max_width(width as usize)
-            .set_max_height(height as usize)
-            .jpeg_set_out_colorspace(ColorSpace::BGR);
-        let mut decoder = JpegDecoder::new_with_options(ZCursor::new(src), options);
-        decoder.decode_headers().map_err(invalid)?;
-        let info = decoder
-            .info()
-            .ok_or_else(|| invalid("JPEG ヘッダーがありません"))?;
-        if u32::from(info.width) != width || u32::from(info.height) != height {
-            return Err(invalid("MJPEG の寸法が一致しません"));
-        }
-        let frame = decoder.decode().map_err(invalid)?;
-        if frame.len() != len {
-            return Err(invalid("MJPEG の出力サイズが一致しません"));
-        }
-        return Ok(frame);
-    }
-    let pitch = stride as usize;
-    let matrix = if height >= 720 {
-        YuvStandardMatrix::Bt709
-    } else {
-        YuvStandardMatrix::Bt601
-    };
-    let range = YuvRange::Limited;
-    let mut out = vec![0; len];
-    match pixel {
-        Pixel::RGB3 | Pixel::BGR3 => {
-            if pitch < row || src.len() < pitch * (height as usize - 1) + row {
-                return Err(invalid("RGB フレームが短すぎます"));
-            }
-            for (dst, line) in out.chunks_exact_mut(row).zip(src.chunks(pitch)) {
-                dst.copy_from_slice(&line[..row]);
-            }
-            if pixel == Pixel::RGB3 {
-                super::swap_rb(&mut out)
-            }
-        }
-        Pixel::YUYV => {
-            let image = yuv::YuvPackedImage {
-                width,
-                height,
-                yuy: src,
-                yuy_stride: stride,
-            };
-            yuv::yuyv422_to_bgr(&image, &mut out, width * 3, range, matrix).map_err(invalid)?;
-        }
-        NV12 => {
-            let (y_plane, uv_plane) = src
-                .split_at_checked(pitch * height as usize)
-                .ok_or_else(|| invalid("NV12 の輝度面が短すぎます"))?;
-            let image = yuv::YuvBiPlanarImage {
-                width,
-                height,
-                y_plane,
-                uv_plane,
-                y_stride: stride,
-                uv_stride: stride,
-            };
-            yuv::yuv_nv12_to_bgr(
-                &image,
-                &mut out,
-                width * 3,
-                range,
-                matrix,
-                yuv::YuvConversionMode::Balanced,
-            )
-            .map_err(invalid)?;
-        }
-        _ => return Err(invalid("未対応の映像形式です")),
-    }
-    Ok(out)
 }
 
 #[cfg(test)]
@@ -391,51 +400,6 @@ mod tests {
         assert!(supported(flags));
         assert!(!supported(Caps::STREAMING));
         assert!(!supported(flags | Caps::VIDEO_M2M));
-        assert!(name(Pixel::from_fourcc(*b"H264")).is_none());
-    }
-
-    #[test]
-    fn packed_rgb_and_yuv_frames_drop_row_padding() {
-        let bgr = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
-        for (pixel, expected) in [
-            (Pixel::BGR3, bgr),
-            (Pixel::RGB3, [3, 2, 1, 6, 5, 4, 9, 8, 7, 12, 11, 10]),
-        ] {
-            let data = [1, 2, 3, 4, 5, 6, 99, 99, 7, 8, 9, 10, 11, 12, 42, 42];
-            assert_eq!(decode(pixel, 2, 2, 8, &data).unwrap(), expected);
-        }
-        for (pixel, data) in [
-            (
-                Pixel::YUYV,
-                &[16, 128, 235, 128, 0, 0, 16, 128, 235, 128, 0, 0][..],
-            ),
-            (
-                NV12,
-                &[
-                    16, 235, 0, 0, 0, 0, 16, 235, 0, 0, 0, 0, 128, 128, 0, 0, 0, 0,
-                ][..],
-            ),
-        ] {
-            let frame = decode(pixel, 2, 2, 6, data).unwrap();
-            assert_eq!(frame.len(), 12);
-            for row in frame.as_chunks::<6>().0 {
-                assert!(row[..3].iter().all(|&v| v < 3));
-                assert!(row[3..].iter().all(|&v| v > 252));
-            }
-            assert!(decode(pixel, 2, 2, 6, &data[..5]).is_err());
-        }
-    }
-
-    #[test]
-    fn jpeg_must_match_negotiated_dimensions() {
-        let mut jpeg = vec![];
-        jpeg_encoder::Encoder::new(&mut jpeg, 95)
-            .encode(&[255, 0, 0].repeat(64), 8, 8, jpeg_encoder::ColorType::Rgb)
-            .unwrap();
-        let data = decode(Pixel::MJPG, 8, 8, 0, &jpeg).unwrap();
-        assert_eq!(data.len(), 8 * 8 * 3);
-        assert!(data[0] < 10 && data[2] > 240);
-        assert!(decode(Pixel::MJPG, 8, 9, 0, &jpeg).is_err());
-        assert!(decode(Pixel::MJPG, 8, 8, 0, &jpeg[..10]).is_err());
+        assert!(input(Pixel::from_fourcc(*b"H264")).is_none());
     }
 }

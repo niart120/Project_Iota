@@ -211,7 +211,7 @@ impl Iota {
         .await
     }
 
-    /// 未接続の汎用映像機器を一時的に開き、接続時の mode に使える候補を返す。device は list_devices の値。mock と Ponkan は対象外。
+    /// 未接続の汎用映像機器を一時的に開き、接続時の mode に使えるネイティブ形式を返す。Windows は YUYV、NV12、MJPEG、BGR24、Linux はこれらと RGB24 に対応する。device は list_devices の値。mock と Ponkan は対象外。
     #[tool(input_schema=schema::input::<Connect>(),annotations(read_only_hint=true, destructive_hint=false,idempotent_hint=true,open_world_hint=true))]
     async fn list_video_modes(
         &self,

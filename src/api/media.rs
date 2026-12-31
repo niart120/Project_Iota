@@ -55,7 +55,7 @@ async fn video_list(State(s): State<App>, _: Args<Empty>) -> Result<Json<media::
 /// 機器を一時的に開き、解像度・毎秒フレーム数の分数・入力形式名の組を返す。接続時の変換や帯域は保証しない。
 #[utoipa::path(post,path="/video/modes",tag="video",operation_id="video_modes",
     request_body(content=ref(schema::<Connect>()),example=json!({"device":"v4l2:/dev/video0"})),
-    responses((status=200,description="機器が提示した入力形式の候補。",body=ref(schema::<media::VideoModes>()),
+    responses((status=200,description="機器が提示したネイティブ形式のうち、Windows は YUYV、NV12、MJPEG、BGR24、Linux はこれらと RGB24 を返す。",body=ref(schema::<media::VideoModes>()),
         examples(("camera"=(value=json!({"modes":[{"width":1920,"height":1080,"fps":{"numerator":60000,"denominator":1001},"format":"YUYV"}]}))))),wire::Modes)
 )]
 async fn video_modes(
