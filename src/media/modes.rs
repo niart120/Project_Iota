@@ -69,10 +69,15 @@ impl NativeMode {
         })
     }
 
-    pub fn rank(&self) -> (u32, u64) {
+    pub fn rank(&self) -> (u32, u64, u8) {
         (
             self.width.abs_diff(1920) + self.height.abs_diff(1080),
             ((self.fps.value() - 60.).abs() * 1000.) as u64,
+            match self.format.as_str() {
+                "YUYV" => 0,
+                "NV12" => 1,
+                _ => 2,
+            },
         )
     }
 }
@@ -177,5 +182,13 @@ mod tests {
         ] {
             assert!(serde_json::from_value::<VideoMode>(bad).is_err());
         }
+    }
+
+    #[test]
+    fn same_resolution_and_rate_prefer_yuyv_then_nv12() {
+        let make = |format: &str| NativeMode::new(1920, 1080, 60, 1, format.into()).unwrap();
+        let mut modes = [make("MJPEG"), make("NV12"), make("YUYV")];
+        modes.sort_by_key(NativeMode::rank);
+        assert_eq!(modes.map(|m| m.format), ["YUYV", "NV12", "MJPEG"]);
     }
 }

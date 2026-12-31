@@ -235,7 +235,7 @@ async fn connection_is_logged_once_even_when_the_waiter_leaves_before_open() {
         path: root.path().to_owned(),
         ..Default::default()
     });
-    let media = Media::new(64, 48, 60, 5_000_000, 500_000, log);
+    let media = Media::new(64, 48, 60, 5_000_000, 500_000, Default::default(), log);
     let (session, worker) = reserve(&media, Kind::Video, PONKAN);
     {
         let mut ready = std::pin::pin!(session.track.ready(PONKAN));
@@ -442,7 +442,7 @@ async fn shutdown_logs_only_successful_disconnects_and_identifies_the_failed_sou
         path: root.path().to_owned(),
         ..Default::default()
     });
-    let media = Media::new(32, 24, 60, 5_000_000, 500_000, log);
+    let media = Media::new(32, 24, 60, 5_000_000, 500_000, Default::default(), log);
     let video = pending_video(&media);
     let (_, audio) = reserve(&media, Kind::Audio, "mock");
     let mut shutdown = Box::pin(media.shutdown_all());
@@ -637,6 +637,15 @@ fn chunk(body: &mut BodyDataStream) -> Option<Bytes> {
         .unwrap()
 }
 
+async fn picture(body: &mut BodyDataStream) -> Option<Bytes> {
+    use futures_util::StreamExt;
+    tokio::time::timeout(Duration::from_secs(2), body.next())
+        .await
+        .unwrap()
+        .transpose()
+        .unwrap()
+}
+
 #[tokio::test]
 async fn stalled_reader_loses_only_its_stream_while_input_and_video_continue() {
     use tokio::{
@@ -647,6 +656,7 @@ async fn stalled_reader_loses_only_its_stream_while_input_and_video_continue() {
     let (app, router, input) = crate::tests::fixture();
     app.input.connect(crate::input::Target::Mock).await.unwrap();
     let (video, worker) = reserve(&app.media, Kind::Video, "mock");
+    video.track.h264.mock_encoder();
     video.track.open(Format::Video {
         width: 1920,
         height: 1080,
@@ -685,8 +695,12 @@ async fn stalled_reader_loses_only_its_stream_while_input_and_video_continue() {
         peer.read_exact(&mut status).await.unwrap();
         assert_eq!(&status, b"HTTP/1.1 200");
         // ここから読み取らない。もう一方は同じルーターから完全なフレームを受け取る。
-        let mut other = stream(&router, "video").await;
-        assert_eq!(chunk(&mut other).unwrap(), frame);
+        let mut joining = Box::pin(stream(&router, "video"));
+        assert!(futures_util::poll!(&mut joining).is_pending());
+        video.track.push(now(), frame.clone());
+        let mut other = joining.await;
+        assert_eq!(picture(&mut other).await.unwrap(), "init");
+        assert_eq!(picture(&mut other).await.unwrap(), frame);
         let report = request(
             &router,
             "POST",
@@ -705,13 +719,13 @@ async fn stalled_reader_loses_only_its_stream_while_input_and_video_continue() {
                 result = &mut http => break result.unwrap().unwrap(),
                 _ = frames.tick() => {
                     video.track.push(now(), frame.clone());
-                    assert_eq!(chunk(&mut other).unwrap(), frame);
+                    assert_eq!(picture(&mut other).await.unwrap(), frame);
                 }
             }
         }
         assert_eq!(video_status(&router).await["status"], "connected");
         video.track.push(now(), frame.clone());
-        assert_eq!(chunk(&mut other).unwrap(), frame);
+        assert_eq!(picture(&mut other).await.unwrap(), frame);
     })
     .await
     .expect("停滞した接続が解放されないか、他の操作が停止した");
@@ -759,11 +773,13 @@ async fn shared_source_timeout_then_failure_preserves_input_and_ends_only_affect
     let worker = worker.unwrap();
     v.source.open_ponkan();
     let before = video_status(&r).await;
-    let mut frames = stream(&r, "video").await;
+    v.track.h264.mock_encoder();
     let mut samples = stream(&r, "audio").await;
     let pixels = Bytes::from(vec![0; 400 * 480 * 3]);
     v.track.push(now(), pixels.clone());
-    assert_eq!(chunk(&mut frames).unwrap(), pixels);
+    let mut frames = stream(&r, "video").await;
+    assert_eq!(picture(&mut frames).await.unwrap(), "init");
+    assert_eq!(picture(&mut frames).await.unwrap(), pixels);
     let mut observation = Box::pin(request(
         &r,
         "POST",
@@ -776,7 +792,7 @@ async fn shared_source_timeout_then_failure_preserves_input_and_ends_only_affect
     assert_eq!(observation.await["code"], "disconnected");
     assert_eq!(video_status(&r).await["status"], "failed");
     assert_eq!(video_status(&r).await["error"], "video timeout");
-    assert!(chunk(&mut frames).is_none());
+    assert!(picture(&mut frames).await.is_none());
     let pcm = Bytes::from_static(&[1, 2, 3, 4]);
     a.track.push(now(), pcm.clone());
     assert_eq!(chunk(&mut samples).unwrap(), pcm);
@@ -791,12 +807,14 @@ async fn shared_source_timeout_then_failure_preserves_input_and_ends_only_affect
     let stale = tool(&r, "observe", json!({})).await;
     let problem = mcp_problem(&stale);
     assert_eq!(problem["code"], "no_frame");
-    let mut reopened = stream(&r, "video").await;
+    next.track.h264.mock_encoder();
     let new_pixels = Bytes::from(vec![1; pixels.len()]);
     next.track.push(now(), new_pixels.clone());
-    assert_eq!(chunk(&mut reopened).unwrap(), new_pixels);
+    let mut reopened = stream(&r, "video").await;
+    assert_eq!(picture(&mut reopened).await.unwrap(), "init");
+    assert_eq!(picture(&mut reopened).await.unwrap(), new_pixels);
     worker.finish(&app.media, Err("USB failure".into()));
-    assert!(chunk(&mut reopened).is_none());
+    assert!(picture(&mut reopened).await.is_none());
     assert!(chunk(&mut samples).is_none());
     let state = tool(&r, "status", json!({})).await;
     let state = &state["structuredContent"];
@@ -814,4 +832,33 @@ async fn shared_source_timeout_then_failure_preserves_input_and_ends_only_affect
     );
     input_worker.begin_shutdown().await.unwrap();
     app.media.shutdown_all().await.unwrap();
+}
+
+#[tokio::test]
+async fn unavailable_encoder_only_fails_the_stream() {
+    let (app, router, input) = crate::tests::fixture();
+    let (v, worker) = reserve(&app.media, Kind::Video, "mock");
+    v.track.h264.fail_encoder();
+    v.track.open(Format::Video {
+        width: 2,
+        height: 2,
+        fps: 60.0,
+    });
+    v.track.push(now(), Bytes::from_static(&[17; 12]));
+    let problem = request(&router, "GET", "/api/v1/video/stream", "", 503).await;
+    assert_eq!(problem["code"], "device_error");
+    let shot = response(
+        &router,
+        "POST",
+        "/api/v1/video/observe",
+        r#"{"format":"raw"}"#,
+        200,
+    )
+    .await;
+    assert_eq!(
+        &axum::body::to_bytes(shot.into_body(), 12).await.unwrap()[..],
+        &[17; 12]
+    );
+    worker.unwrap().finish(&app.media, Ok(()));
+    input.begin_shutdown().await.unwrap();
 }

@@ -7,7 +7,7 @@
       "name": "MIT",
       "identifier": "MIT"
     },
-    "version": "2.0.0"
+    "version": "3.0.0"
   },
   "servers": [
     {
@@ -617,7 +617,7 @@
         ],
         "responses": {
           "200": {
-            "description": "生の映像または音声バイト列の連続配信。",
+            "description": "PCM 音声の連続配信。",
             "headers": {
               "X-Iota-Generation": {
                 "$ref": "#/components/headers/Generation"
@@ -2412,6 +2412,8 @@
                       "device": "mock",
                       "error": null,
                       "format": {
+                        "bitrate_bps": 16000000,
+                        "codec": "h264",
                         "fps": 60,
                         "generation": "b16b6f51c9c14d45bfc960f463a61cc0-g7",
                         "height": 1080,
@@ -2692,6 +2694,8 @@
                 "examples": {
                   "mock": {
                     "value": {
+                      "bitrate_bps": 16000000,
+                      "codec": "h264",
                       "fps": 60,
                       "generation": "b16b6f51c9c14d45bfc960f463a61cc0-g7",
                       "height": 1080,
@@ -3193,6 +3197,8 @@
                       "device": "mock",
                       "error": null,
                       "format": {
+                        "bitrate_bps": 16000000,
+                        "codec": "h264",
                         "fps": 60,
                         "generation": "b16b6f51c9c14d45bfc960f463a61cc0-g7",
                         "height": 1080,
@@ -3246,7 +3252,7 @@
           "video"
         ],
         "summary": "映像の連続配信を受け取る",
-        "description": "左上から行順に BGR24 を送る。1 フレームは `width × height × 3` バイトで、本文中にヘッダーや時刻は付かない。1 枚分の送信が終わるたびに、その時点で最新の未送信フレームを選んで送る。\n\n本文は一括読み込みせず逐次読み取り、HTTP チャンクをまたいで 1 フレーム単位に組み立てる。配信終了時は末尾の不完全なデータを捨てる。終了時や `409 format_changed` では `/video/status` で接続状態を確認し、`/video/format` で形式と接続世代を再取得する。",
+        "description": "H.264 の fragmented MP4。初期化セグメント（ftyp、moov）に続き、キーフレームから映像 1 枚ごとの moof と mdat を送る。各ボックスの長さを読み、HTTP チャンク境界には依存しない。再生時刻は取得時刻に基づく。遅れた場合は次のキーフレームから再開する。\n\nハードウェア圧縮を開始できない場合は 503 device_error。正確な画素値は /video/observe の raw で取得する。終了時や 409 format_changed では接続状態と形式を再取得する。",
         "operationId": "video_stream",
         "parameters": [
           {
@@ -3262,14 +3268,14 @@
         ],
         "responses": {
           "200": {
-            "description": "生の映像または音声バイト列の連続配信。",
+            "description": "H.264 映像の連続配信（fragmented MP4）。",
             "headers": {
               "X-Iota-Generation": {
                 "$ref": "#/components/headers/Generation"
               }
             },
             "content": {
-              "application/octet-stream": {
+              "video/mp4": {
                 "schema": {
                   "$ref": "#/components/schemas/Binary"
                 }
@@ -3319,7 +3325,34 @@
             "$ref": "#/components/responses/internal"
           },
           "503": {
-            "$ref": "#/components/responses/shutting_down"
+            "description": "`shutting_down` サーバーの終了処理を開始したため、要求を受け付けられません。\n\n`device_error` 機器の状態と診断ログを確認してください。",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "examples": {
+                  "device_error": {
+                    "value": {
+                      "code": "device_error",
+                      "detail": "機器の状態と診断ログを確認してください。",
+                      "status": 503,
+                      "title": "機器の処理に失敗しました",
+                      "type": "urn:iota:device_error"
+                    }
+                  },
+                  "shutting_down": {
+                    "value": {
+                      "code": "shutting_down",
+                      "detail": "サーバーの終了処理を開始したため、要求を受け付けられません。",
+                      "status": 503,
+                      "title": "サーバーは終了処理中です",
+                      "type": "urn:iota:shutting_down"
+                    }
+                  }
+                }
+              }
+            }
           },
           "default": {
             "description": "その他のエラー。未知の code でも HTTP ステータスと詳細を保持する。",
@@ -4882,6 +4915,20 @@
       },
       "Video": {
         "properties": {
+          "bitrate_bps": {
+            "default": 16000000,
+            "format": "uint32",
+            "maximum": 50000000,
+            "minimum": 1000000,
+            "type": "integer"
+          },
+          "codec": {
+            "default": "h264",
+            "enum": [
+              "h264"
+            ],
+            "type": "string"
+          },
           "fps": {
             "description": "公称フレームレート（FPS）。一定周期での送信は保証しない。",
             "exclusiveMinimum": 0,
@@ -4917,7 +4964,9 @@
           "width",
           "height",
           "fps",
-          "pixel_format"
+          "pixel_format",
+          "codec",
+          "bitrate_bps"
         ],
         "type": "object"
       },

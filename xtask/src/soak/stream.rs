@@ -9,6 +9,7 @@ use tokio::{
 };
 
 use super::{Result, now};
+use crate::mp4;
 
 pub const NAMES: [&str; 4] = ["video0", "audio0", "video1", "audio1"];
 
@@ -24,6 +25,7 @@ pub struct Window {
 }
 
 pub struct Streams {
+    pub startup_us: Vec<i64>,
     workers: JoinSet<io::Result<()>>,
     windows: mpsc::Receiver<Window>,
 }
@@ -38,6 +40,7 @@ impl Streams {
         let (gate, start) = watch::channel(0);
         let (tx, windows) = mpsc::channel(8);
         let mut workers = JoinSet::new();
+        let mut startup_us = Vec::new();
         for name in NAMES {
             let kind = if name.starts_with("video") {
                 "video"
@@ -47,6 +50,7 @@ impl Streams {
             let generation = status[kind]["format"]["generation"]
                 .as_str()
                 .ok_or("接続世代がありません")?;
+            let requested = now();
             let response = http
                 .get(format!("{base}/api/v1/{kind}/stream"))
                 .query(&[("generation", generation)])
@@ -55,15 +59,31 @@ impl Streams {
                 .error_for_status()?;
             let tx = tx.clone();
             let start = start.clone();
+            let (ready, first) = tokio::sync::oneshot::channel();
             workers.spawn(async move {
-                read(response, name, seconds, start, tx)
+                read(response, name, seconds, start, tx, ready)
                     .await
                     .map_err(|e| io::Error::other(format!("{name}: {e}")))
             });
+            // エンコーダー起動と途中参加を分け、定常区間は全接続の受信後に始める。
+            tokio::select! {
+                Ok(at) = first => startup_us.push(at - requested),
+                Some(worker) = workers.join_next() => {
+                    worker??;
+                    return Err("計測開始前に配信終了".into());
+                }
+            }
         }
         let at = now();
         gate.send(at)?;
-        Ok((Self { workers, windows }, at))
+        Ok((
+            Self {
+                workers,
+                windows,
+                startup_us,
+            },
+            at,
+        ))
     }
 
     pub async fn collect(mut self, mut record: impl FnMut(Window) -> Result<()>) -> Result<()> {
@@ -96,17 +116,26 @@ async fn read(
     seconds: u32,
     gate: watch::Receiver<i64>,
     tx: mpsc::Sender<Window>,
+    ready: tokio::sync::oneshot::Sender<i64>,
 ) -> io::Result<()> {
-    let (size, stride) = if name.starts_with("video") {
-        (1920 * 1080 * 3, 1)
-    } else {
-        (480 * 2 * 2, 2)
-    };
-    let mut buf = vec![0; size];
+    let mut ready = Some(ready);
+    let mp4 = response
+        .headers()
+        .get("content-type")
+        .is_some_and(|s| s == "video/mp4");
+    if mp4 != name.starts_with("video") {
+        return Err(io::Error::other("要求と配信形式が一致しません"));
+    }
+    let mut buf = vec![0; if mp4 { 0 } else { 480 * 2 * 2 }];
     let mut reader = response
         .bytes_stream()
         .map_err(io::Error::other)
         .into_async_read();
+    let mut moof = Vec::new();
+    if mp4 {
+        mp4::read_box(&mut reader, b"ftyp", &mut buf).await?;
+        mp4::read_box(&mut reader, b"moov", &mut buf).await?;
+    }
     let mut start = 0;
     let mut previous = 0;
     let mut last = None;
@@ -114,8 +143,21 @@ async fn read(
     let mut samples = Vec::with_capacity(6100);
     let (mut first, mut missed, mut max_gap_us) = (0, 0, 0);
     loop {
-        reader.read_exact(&mut buf).await?;
+        if mp4 {
+            mp4::read_box(&mut reader, b"moof", &mut moof).await?;
+            mp4::read_box(&mut reader, b"mdat", &mut buf).await?;
+        } else {
+            reader.read_exact(&mut buf).await?;
+        }
         let received = now();
+        let (seq, stamp) = if mp4 {
+            mp4::marker(&moof)?
+        } else {
+            marker(&buf, 2)
+        };
+        if let Some(tx) = ready.take() {
+            let _ = tx.send(received);
+        }
         // 後続の接続を待つ間も読み続け、受信済みのデータを溜めない。
         if start == 0 {
             let at = *gate.borrow();
@@ -125,7 +167,6 @@ async fn read(
             start = at;
             previous = at;
         }
-        let (seq, stamp) = marker(&buf, stride);
         if stamp <= 0 || stamp > received || last.is_some_and(|n| seq <= n) {
             return Err(io::Error::other(format!(
                 "信号不正: seq={seq}, last={last:?}, stamp={stamp}, received={received}"

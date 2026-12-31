@@ -21,6 +21,28 @@ fn default_port_with_no_config_or_omitted_port() {
 }
 
 #[test]
+fn video_stream_settings_are_validated_at_startup() {
+    let file = tempfile::NamedTempFile::new().unwrap();
+    let read = |s: &str| {
+        std::fs::write(file.path(), format!("[video_stream]\n{s}")).unwrap();
+        Config::load(Some(file.path().to_owned()))
+    };
+    for bitrate in [1_000_000, 8_000_000, 50_000_000] {
+        let c = read(&format!("codec='h264'\nbitrate_bps={bitrate}")).unwrap();
+        assert_eq!(c.video_stream.bitrate_bps, bitrate);
+    }
+    for s in [
+        "codec='av1'",
+        "codec={h264={}}",
+        "bitrate_bps=999999",
+        "bitrate_bps=50000001",
+        "bitrate=16",
+    ] {
+        assert!(read(s).is_err(), "{s}");
+    }
+}
+
+#[test]
 fn configured_video_mode_requires_generic_video() {
     let config = tempfile::NamedTempFile::new().unwrap();
     let read = |s: &str| {

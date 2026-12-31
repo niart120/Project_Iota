@@ -106,7 +106,7 @@ HTTP・MCP ともに、外部の生 JSON を共通の検証経路に通してか
 
 ### 汎用映像の復号・色変換
 
-Windows と Linux は取得時に [共通処理](../src/media/convert.rs) で [入力形式](media.md#汎用映像の入力形式) から BGR24 を生成し、同じフレームを配信と静止画取得で共有します。YUYV と NV12 の色行列・量子化範囲は Windows では `MF_MT_YUV_MATRIX` と `MF_MT_VIDEO_NOMINAL_RANGE`、Linux では `VIDIOC_G_FMT` の `ycbcr_enc` と `quantization` から読み取ります。
+Windows と Linux は取得時に [共通処理](../src/media/convert.rs) で [入力形式](media.md#汎用映像の入力形式) から BGR24 を生成し、最新の静止画を保持します。YUYV と NV12 の色行列・量子化範囲は Windows では `MF_MT_YUV_MATRIX` と `MF_MT_VIDEO_NOMINAL_RANGE`、Linux では `VIDIOC_G_FMT` の `ycbcr_enc` と `quantization` から読み取ります。
 
 ### Linux の取得スレッド
 
@@ -132,9 +132,10 @@ Windows API（Media Foundation・WASAPI・COM・D3XX）の呼び出しは、[src
 
 ### 映像・音声バッファの寿命
 
-[src/media/track.rs](../src/media/track.rs) の `Track` は、1 回の接続世代（`generation`）に紐づく形式とバッファを保持します。切断・取得途絶・異常時に `Track::close` が `Buffer` を丸ごと破棄し、`changed` チャネルで待機中の静止画観測・ストリーム配信・接続完了待ちを終了させ、`stopped`（`Notify`）で途絶監視タスク（`watch_timeout`）へ終了を通知します。再接続は新しい `Track` と `generation` を作るため、古い受信者が次世代のデータを受け取ることはありません。
+[src/media/track.rs](../src/media/track.rs) の `Track` は、1 回の接続世代（`generation`）に紐づく形式とバッファを保持します。切断・取得途絶・異常時に `Track::close` が `Buffer` を丸ごと破棄し、`changed` チャネルで待機中の静止画観測・ストリーム配信・接続完了待ちを終了させ、`stopped`（`CancellationToken`）で圧縮処理と途絶監視タスク（`watch_timeout`）へ終了を通知します。再接続は新しい `Track` と `generation` を作るため、古い受信者が次世代のデータを受け取ることはありません。
 
-- **映像バッファ**: 最新 1 枚の `Frame`（`Bytes`）と単調増加の内部連番のみを保持します。配信側は自分のカーソルより新しい連番があるときだけ最新 1 枚を `yield` し、中間フレームを蓄積しません。
+- **映像バッファ**: 最新の BGR24 画像を静止画用に保持します。Windows の YUYV・NV12（偶数寸法）は静止画を公開してから、購読中だけ同じ入力を I420 に変換します。YUYV は上下 2 行の色差を平均し、NV12 は色差を U・V 面に分離します。変換中は静止画のロックを解放し、Media Foundation のバッファを返す前に配信用の画素を所有します。他の入力では圧縮側で最新の BGR24 を I420 に変換します。
+- **映像配信**: [配信処理](../src/media/h264.rs) は接続世代ごとに最初の購読で圧縮を起動し、最後の購読が終わると停止します。moq-video のハードウェアエンコーダーで H.264 に圧縮し、moq-mux で断片化します。Windows では [MFT の選択](../vendor/README.md) を行います。圧縮前は最新 1 枚、圧縮後は共有の 4 断片を保持します。途中参加時はキーフレームを要求し、遅れて断片を失った受信者は次のキーフレームまで読み飛ばします。
 - **音声バッファ**: 音声パケットは全受信者で共有する `VecDeque<(u64, Bytes)>` に、先頭バイト位置を付けて格納します。[Pcm::capacity](../src/media/pcm.rs) は `audio_buffer_us × rate / 1_000_000` から保持できるサンプル組数を計算します（最小 1 組）。容量を超えた場合は、`Bytes::slice` を使って古いデータから破棄します。受信者は各自のバイト位置カーソルを持ち、バッファの破棄位置に追い抜かれた遅い受信者だけが最古の残存位置へ進みます。
 
 ### 遅い受信と書き込み停滞の区別
@@ -144,7 +145,7 @@ Windows API（Media Foundation・WASAPI・COM・D3XX）の呼び出しは、[src
 1. **送信停滞の検出**: `poll_write` と `poll_write_vectored` が `Poll::Pending` を返している間だけ `timeout_us` のタイマーを進め、1 バイトでも書き込めればタイマーをリセットします。期限に達すると `TimedOut` でその接続だけを切断します。
 2. **終了時の読み書き中断**: `drain_http` の猶予超過時に `abort_io` が発火すると、ソケットが書き込み可能であっても `ConnectionAborted` を返して接続を閉じます。
 
-`tower-http` のタイムアウト層や `axum` の `tap_io` ではなくソケット層を独自実装している理由は 2 つあります。第 1 に、上位の本文タイムアウトでは「取得元から次のフレームが来ない時間（取得途絶）」と「クライアントの受信停滞（TCP 書き込み待ち）」を区別できないためです。第 2 に、HTTP チャンク応答で Hyper が使うベクタ書き込み（`is_write_vectored` / `poll_write_vectored`）をそのまま `TcpStream` へ転送し、コピーとシステムコール回数を抑えるためです。また、映像 1 枚は分割せず 1 回の `yield` で渡すことで、通常負荷での CPU 負荷と配信遅延を抑えています。なお、サーバー側のソケット設定変更や、制御と配信での Tokio ランタイム分離はいずれも計測で安定した改善が見られなかったため、既定設定と共有ランタイム構成を維持しています。
+`tower-http` のタイムアウト層や `axum` の `tap_io` ではなくソケット層を独自実装している理由は 2 つあります。第 1 に、上位の本文タイムアウトでは「取得元から次のフレームが来ない時間（取得途絶）」と「クライアントの受信停滞（TCP 書き込み待ち）」を区別できないためです。第 2 に、HTTP チャンク応答で Hyper が使うベクタ書き込み（`is_write_vectored` / `poll_write_vectored`）をそのまま `TcpStream` へ転送し、コピーとシステムコール回数を抑えるためです。また、映像 1 枚の MP4 断片は分割せず 1 回の `yield` で渡すことで、通常負荷での CPU 負荷と配信遅延を抑えています。なお、サーバー側のソケット設定変更や、制御と配信での Tokio ランタイム分離はいずれも計測で安定した改善が見られなかったため、既定設定と共有ランタイム構成を維持しています。
 
 ### 活動記録と診断ログの責務
 

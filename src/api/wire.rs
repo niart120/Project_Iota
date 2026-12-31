@@ -30,19 +30,28 @@ impl IntoResponses for Snapshot {
 pub(super) struct Stream;
 impl IntoResponses for Stream {
     fn responses() -> Responses {
-        let response = ResponseBuilder::new()
-            .description("生の映像または音声バイト列の連続配信。")
-            .content(
-                "application/octet-stream",
-                Content::new(Some(Ref::from_schema_name(BINARY))),
-            )
-            .header_ref(
-                "X-Iota-Generation",
-                Ref::new("#/components/headers/Generation"),
-            )
-            .build();
-        [("200".into(), response.into())].into()
+        stream("application/octet-stream", "PCM 音声の連続配信。")
     }
+}
+pub(super) struct VideoStream;
+impl IntoResponses for VideoStream {
+    fn responses() -> Responses {
+        stream("video/mp4", "H.264 映像の連続配信（fragmented MP4）。")
+    }
+}
+fn stream(content_type: &str, description: &str) -> Responses {
+    let response = ResponseBuilder::new()
+        .description(description)
+        .content(
+            content_type,
+            Content::new(Some(Ref::from_schema_name(BINARY))),
+        )
+        .header_ref(
+            "X-Iota-Generation",
+            Ref::new("#/components/headers/Generation"),
+        )
+        .build();
+    [("200".into(), response.into())].into()
 }
 
 fn detail(code: Code) -> &'static str {
@@ -209,6 +218,12 @@ pub(super) struct Enumerate;
 impl IntoResponses for Enumerate {
     fn responses() -> Responses {
         problems(&[EnumerationTimeout, DeviceError])
+    }
+}
+pub(super) struct VideoStreaming;
+impl IntoResponses for VideoStreaming {
+    fn responses() -> Responses {
+        problems(&[Disconnected, FormatChanged, DeviceError])
     }
 }
 pub(super) struct Streaming;

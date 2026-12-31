@@ -1,0 +1,3 @@
+{
+  "content_type_overrides": {"video/mp4": "application/octet-stream"}
+}

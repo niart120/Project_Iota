@@ -130,22 +130,22 @@ async fn video_format(State(s): State<App>, _: Args<Empty>) -> Result<Json<media
 
 /// 映像の連続配信を受け取る
 ///
-/// 左上から行順に BGR24 を送る。1 フレームは `width × height × 3` バイトで、本文中にヘッダーや時刻は付かない。1 枚分の送信が終わるたびに、その時点で最新の未送信フレームを選んで送る。
+/// H.264 の fragmented MP4。初期化セグメント（ftyp、moov）に続き、キーフレームから映像 1 枚ごとの moof と mdat を送る。各ボックスの長さを読み、HTTP チャンク境界には依存しない。再生時刻は取得時刻に基づく。遅れた場合は次のキーフレームから再開する。
 ///
-/// 本文は一括読み込みせず逐次読み取り、HTTP チャンクをまたいで 1 フレーム単位に組み立てる。配信終了時は末尾の不完全なデータを捨てる。終了時や `409 format_changed` では `/video/status` で接続状態を確認し、`/video/format` で形式と接続世代を再取得する。
+/// ハードウェア圧縮を開始できない場合は 503 device_error。正確な画素値は /video/observe の raw で取得する。終了時や 409 format_changed では接続状態と形式を再取得する。
 #[utoipa::path(
     get,
     path = "/video/stream",
     tag = "video",
     operation_id = "video_stream",
     params(Generation),
-    responses(wire::Stream, wire::Streaming)
+    responses(wire::VideoStream, wire::VideoStreaming)
 )]
 async fn video_stream(
     State(s): State<App>,
     q: std::result::Result<Query<Generation>, QueryRejection>,
 ) -> Result<Response> {
-    stream(&s.media, Kind::Video, q)
+    stream(&s.media, Kind::Video, q).await
 }
 
 /// 音声の取得元を列挙する
@@ -242,25 +242,27 @@ async fn audio_stream(
     State(s): State<App>,
     q: std::result::Result<Query<Generation>, QueryRejection>,
 ) -> Result<Response> {
-    stream(&s.media, Kind::Audio, q)
+    stream(&s.media, Kind::Audio, q).await
 }
 
-fn stream(
+async fn stream(
     media: &media::Media,
     kind: Kind,
     q: std::result::Result<Query<Generation>, QueryRejection>,
 ) -> Result<Response> {
     let Query(q) = q.map_err(invalid)?;
-    let (g, stream) = media.stream(
-        kind,
-        q.generation
-            .as_deref()
-            .map(ids::generation_number)
-            .transpose()?,
-    )?;
+    let (g, content_type, stream) = media
+        .stream(
+            kind,
+            q.generation
+                .as_deref()
+                .map(ids::generation_number)
+                .transpose()?,
+        )
+        .await?;
     Ok((
         [
-            ("content-type", "application/octet-stream".to_owned()),
+            ("content-type", content_type.to_owned()),
             ("x-iota-generation", ids::generation(g)),
         ],
         Body::from_stream(stream),

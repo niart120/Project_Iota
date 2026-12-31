@@ -1,5 +1,6 @@
 //! Media Foundation の非同期 Source Reader。未着のフレームを待たずに切断できる。
 use super::convert::{self, Color, Pixel};
+use super::h264::native::Tap;
 use super::{Device, Format, Sink, VideoMode, modes::NativeMode, win};
 use bytes::Bytes;
 use std::{
@@ -288,7 +289,8 @@ unsafe fn pack_locked(
     start: usize,
     pitch: i32,
     shape: Layout,
-) -> WinResult<Bytes> {
+    native: Option<(&Tap, i64)>,
+) -> WinResult<Option<Bytes>> {
     let Layout {
         pixel,
         width,
@@ -297,9 +299,13 @@ unsafe fn pack_locked(
         ..
     } = shape;
     let decode = |src: &[u8], stride| {
-        convert::decode(pixel, width, height, stride, src, color)
+        let bgr = convert::decode(pixel, width, height, stride, src, color)
             .map(Bytes::from)
-            .map_err(|e| error(e.to_string()))
+            .map_err(|e| error(e.to_string()))?;
+        Ok(match native {
+            Some((tap, at)) => tap.publish(at, src, bgr),
+            None => Some(bgr),
+        })
     };
     let Some((row, rows)) = pixel.plane_layout(width, height) else {
         // SAFETY: 圧縮バッファの現在長だけを参照する。
@@ -326,13 +332,17 @@ unsafe fn pack_locked(
         packed.extend_from_slice(unsafe { std::slice::from_raw_parts(base.add(offset), row) });
     }
     if pixel == Pixel::Bgr24 {
-        Ok(packed.into())
+        Ok(Some(packed.into()))
     } else {
         decode(&packed, row as u32)
     }
 }
 
-fn copy(sample: &IMFSample, shape: Layout) -> WinResult<Bytes> {
+fn copy(
+    sample: &IMFSample,
+    shape: Layout,
+    native: Option<(&Tap, i64)>,
+) -> WinResult<Option<Bytes>> {
     // SAFETY: 成功したロックに対して解除までの間だけ Windows の返す有効長で参照。
     // pack が失敗した場合も、対応する Unlock を実行してからエラーを返す。
     unsafe {
@@ -364,6 +374,7 @@ fn copy(sample: &IMFSample, shape: Layout) -> WinResult<Bytes> {
                             top as usize - base as usize,
                             pitch,
                             shape,
+                            native,
                         )
                     }
                 },
@@ -382,7 +393,7 @@ fn copy(sample: &IMFSample, shape: Layout) -> WinResult<Bytes> {
                         } else {
                             0
                         };
-                        pack_locked(base, len as usize, start, shape.stride, shape)
+                        pack_locked(base, len as usize, start, shape.stride, shape, native)
                     }
                 },
             )
@@ -408,6 +419,7 @@ enum Phase {
 #[implement(IMFSourceReaderCallback)]
 struct Callback {
     shape: OnceLock<Layout>,
+    native: OnceLock<Tap>,
     tx: SyncSender<WinResult<Read>>,
     phase: Mutex<Phase>,
 }
@@ -474,7 +486,11 @@ impl IMFSourceReaderCallback_Impl for Callback_Impl {
             let data = if changed {
                 None
             } else {
-                sample.as_ref().map(|s| copy(s, shape)).transpose()?
+                sample
+                    .as_ref()
+                    .map(|s| copy(s, shape, self.native.get().map(|tap| (tap, at))))
+                    .transpose()?
+                    .flatten()
             };
             Ok(Read { changed, at, data })
         });
@@ -498,6 +514,7 @@ impl ReaderEvents {
         let (tx, rx) = mpsc::sync_channel(1);
         let callback = ComObject::new(Callback {
             shape: OnceLock::new(),
+            native: OnceLock::new(),
             tx,
             phase: Mutex::default(),
         });
@@ -559,6 +576,11 @@ fn capture(source: &IMFMediaSource, sink: &Sink, events: &ReaderEvents) -> WinRe
         let reader = MFCreateSourceReaderFromMediaSource(source, &attrs)?;
         let info = configure(&reader, &sink.mode)?;
         let _ = events.callback.shape.set(info);
+        if let Some(track) = sink.source.track(sink.kind)
+            && let Some(tap) = Tap::open(&track, info.pixel, info.color, info.width, info.height)
+        {
+            let _ = events.callback.native.set(tap);
+        }
         sink.open(Format::Video {
             width: info.width,
             height: info.height,

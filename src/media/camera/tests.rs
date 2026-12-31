@@ -145,11 +145,12 @@ fn mf_memory_and_surface_can_be_read_again_after_bad_layout() {
                     Layout {
                         width: 4096,
                         ..shape
-                    }
+                    },
+                    None
                 )
                 .is_err()
             );
-            assert_eq!(copy(&sample, shape)?.as_ref(), &[7; 12]);
+            assert_eq!(copy(&sample, shape, None)?.unwrap().as_ref(), &[7; 12]);
             // Lock2DSize を保持したままでは通常の Lock は成功しない。
             let mut p = std::ptr::null_mut();
             buffer.Lock(&mut p, None, None)?;
@@ -164,7 +165,8 @@ fn mf_memory_and_surface_can_be_read_again_after_bad_layout() {
 fn bgr_preserves_colors_and_honors_signed_pitch() {
     fn pack(data: &[u8], start: usize, pitch: i32, shape: Layout) -> WinResult<Bytes> {
         // SAFETY: テスト入力は全バイト初期化済み。
-        unsafe { pack_locked(data.as_ptr(), data.len(), start, pitch, shape) }
+        unsafe { pack_locked(data.as_ptr(), data.len(), start, pitch, shape, None) }
+            .map(Option::unwrap)
     }
     let shape = Layout {
         width: 2,

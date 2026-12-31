@@ -101,14 +101,14 @@ pub(super) fn video_connect_mock() -> Value {
         "status": "connected",
         "device": "mock",
         "error": null,
-        "format": {"fps": 60, "generation": "b16b6f51c9c14d45bfc960f463a61cc0-g7", "height": 1080, "pixel_format": "bgr24", "width": 1920}
+        "format": {"fps": 60, "generation": "b16b6f51c9c14d45bfc960f463a61cc0-g7", "height": 1080, "codec":"h264","bitrate_bps":16000000,"pixel_format": "bgr24", "width": 1920}
     })
 }
 pub(super) fn video_disconnect_released() -> Value {
     json!({"status":"disconnected","device":null,"error":null,"format":null})
 }
 pub(super) fn video_format_mock() -> Value {
-    json!({"fps":60,"generation":"b16b6f51c9c14d45bfc960f463a61cc0-g7","height":1080,"pixel_format":"bgr24","width":1920})
+    json!({"fps":60,"generation":"b16b6f51c9c14d45bfc960f463a61cc0-g7","height":1080,"codec":"h264","bitrate_bps":16000000,"pixel_format":"bgr24","width":1920})
 }
 pub(super) fn audio_connect_mock() -> Value {
     json!({

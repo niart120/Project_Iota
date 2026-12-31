@@ -17,12 +17,12 @@
    - `connecting`（接続処理中）と `releasing`（解放中）は完了を待って再照会します。`releasing` 中も `error` が残る場合があります。`format` が入るのは `connected` のときだけです。
    - 異常停止（`failed`）時は `device` と `error` が残り、`format` は `null` になります。原因を確認してから明示的に再接続してください。未接続状態での `disconnect` も成功し、異常状態と `error` を解消できます。
 4. **形式と世代の取得**: `POST video/format` / `POST audio/format` で配信形式と接続世代（`generation`）を取得します。
-   - 映像の例: `{"generation": "8cf2-g1", "width": 1920, "height": 1080, "fps": 60.0, "pixel_format": "bgr24"}`
+   - 映像の例: `{"generation": "8cf2-g1", "width": 1920, "height": 1080, "fps": 60.0, "pixel_format": "bgr24", "codec": "h264", "bitrate_bps": 16000000}`
    - 音声の例: `{"generation": "8cf2-g2", "rate": 48000, "channels": 2, "sample": "s16le"}`
    - 音声形式は取得元により異なるため、映像から推定せず必ず `audio/format` で確認してください。
 5. **連続配信の受信**: 取得した `generation` をクエリに付けて `GET video/stream?generation=...` / `GET audio/stream?generation=...` を開きます。
    - 応答本文は機器が接続されている間ずっと続きます。**本文全体を一括読み込みせず、チャンク単位で読み進めてください。**
-   - HTTP チャンクの境界はフレームやサンプル組の境界と一致しません。映像は `width × height × 3` バイト、音声は `1 サンプルのバイト数 × channels` バイトの単位で区切り、末尾の不完全な端数は破棄します。
+   - HTTP チャンクの境界はフレームやサンプル組の境界と一致しません。映像は MP4 ボックスの長さ、音声は `1 サンプルのバイト数 × channels` バイトの単位で区切り、末尾の不完全な端数は破棄します。
 
 ### 汎用映像の入力形式
 
@@ -34,9 +34,9 @@
 {"width":1920,"height":1080,"fps":{"numerator":60000,"denominator":1001},"format":"YUYV"}
 ```
 
-`video/connect` と MCP の `connect_device`（`kind="video"`）は、この要素または一部の項目を `mode` に指定できます。たとえば `"mode":{"width":1280,"height":720}` は解像度だけを指定します。入力形式名は大文字・小文字を区別し、毎秒フレーム数は正の整数の分数で比較します。指定した条件をすべて満たす候補が使えない場合は接続に失敗します。候補が複数ある場合や指定を省いた場合は 1920×1080 との幅・高さの差の和、60 fps との差の順に小さいものを優先します。同順位なら機器の列挙順で試します。候補の形式設定に失敗したら、指定条件を満たす次の候補を試します。接続成立後の取得・復号失敗では別の形式に切り替えません。
+`video/connect` と MCP の `connect_device`（`kind="video"`）は、この要素または一部の項目を `mode` に指定できます。たとえば `"mode":{"width":1280,"height":720}` は解像度だけを指定します。入力形式名は大文字・小文字を区別し、毎秒フレーム数は正の整数の分数で比較します。指定した条件をすべて満たす候補が使えない場合は接続に失敗します。候補が複数ある場合や指定を省いた場合は 1920×1080 との幅・高さの差の和、60 fps との差の順に小さいものを優先します。同順位なら YUYV、NV12、その他の順に優先し、同じ優先度では機器の列挙順で試します。候補の形式設定に失敗したら、指定条件を満たす次の候補を試します。接続成立後の取得・復号失敗では別の形式に切り替えません。
 
-配信形式は常に BGR24 です。YUYV と NV12 では機器が通知する色行列と量子化範囲を個別に使います。取得できない値や解釈できない値には、色行列なら BT.709、量子化範囲ならリミテッドレンジを使います。通知値が実際の映像と異なると、色ずれや黒潰れ、白飛びが生じることがあります。MJPEG は JPEG デコーダーで復号し、RGB24 と BGR24 は各色の値を維持します。
+静止画の内部形式は BGR24 です。YUYV と NV12 では機器が通知する色行列と量子化範囲を個別に使います。取得できない値や解釈できない値には、色行列なら BT.709、量子化範囲ならリミテッドレンジを使います。通知値が実際の映像と異なると、色ずれや黒潰れ、白飛びが生じることがあります。MJPEG は JPEG デコーダーで復号し、RGB24 と BGR24 は各色の値を維持します。
 
 起動時の指定には TOML の `video_mode` を使います。再接続の要求に起動時の条件は引き継がれません。模擬映像と Ponkan は形式の列挙・指定の対象外です。音声は自動選択です。
 
@@ -58,6 +58,14 @@
 - 照会後に取得元が変わっていれば `409 format_changed`、切断中なら `409 disconnected` を返します。クエリを省略すると接続時点の世代が使われ、応答ヘッダー `X-Iota-Generation` で確認できます。
 - 配信が終了（EOF）または `409 format_changed` になったら、`status` で機器状態を確認して必要に応じて明示的に再接続し、`format` で新しい形式と世代を再取得してからストリームへ再接続します。サーバー再起動をまたぐ場合も同じです。
 
+## 映像配信
+
+`GET video/stream` の応答は `video/mp4` です。初期化セグメント（`ftyp`、`moov`）を受け取り、先頭のキーフレームから H.264 を復号します。以降は映像 1 枚ごとに `moof` と `mdat` が届きます。各ボックスは先頭 4 バイトがヘッダーを含む長さ（ビッグエンディアン）、続く 4 バイトが種類です。時刻は取得時刻を基にしたマイクロ秒単位です。MSE では先頭の再生時刻をゼロに合わせるため、最初の `tfdt` の秒換算値を負にして `SourceBuffer.timestampOffset` に設定できます。
+
+`video/format` の `pixel_format` は RAW 静止画の形式です。`codec` と `bitrate_bps` はプロセス共通の配信設定です。TOML の `[video_stream]` で `codec = "h264"` と `bitrate_bps = 16_000_000` が既定です。目標値は 1,000,000～50,000,000 bps で、実際の転送量は映像と機器によって変わります。
+
+圧縮には Windows の Media Foundation または Linux の NVENC・VA-API に対応したハードウェアが必要です。要求した解像度や FPS に対応できない場合など、配信を開始できないときは `503 device_error` を返します。ソフトウェア圧縮への切り替えはありません。静止画は引き続き取得できます。画素の比較には [RAW 静止画](#静止画の取得) を使います。
+
 ## ストリームの受信例
 
 ### FFmpeg
@@ -70,13 +78,13 @@ $opts = @{ Method = 'Post'; ContentType = 'application/json'; Body = '{}' }
 $vg = (Invoke-RestMethod @opts "$base/video/format").generation
 $ag = (Invoke-RestMethod @opts "$base/audio/format").generation
 
-ffmpeg -f rawvideo -pixel_format bgr24 -video_size 1920x1080 -framerate 60 -i "$base/video/stream?generation=$vg" -frames:v 1 frame.png
+ffmpeg -i "$base/video/stream?generation=$vg" -frames:v 1 frame.png
 ffmpeg -f s16le -ar 48000 -ac 2 -i "$base/audio/stream?generation=$ag" -t 5 audio.wav
 ```
 
 ### Python 標準ライブラリ（連続受信・再接続）
 
-本文全体を読み込まずに映像（BGR24）と音声（PCM）を規定サイズ単位で読み取り、ストリーム終了や `409 format_changed` で形式・世代を再取得する最小パターンです。
+本文全体を読み込まずに映像を MP4 ボックス単位、音声を PCM ブロック単位で読み取り、ストリーム終了や `409 format_changed` で形式・世代を再取得する最小パターンです。
 
 ```python
 import json
@@ -101,16 +109,28 @@ def read_exact(stream, size):
         buf.extend(chunk)
     return bytes(buf)
 
+def read_box(stream, kind):
+    header = read_exact(stream, 8)
+    if header is None:
+        return None
+    size = int.from_bytes(header[:4], "big")
+    if header[4:] != kind or not 8 < size <= 16_777_216:
+        raise ValueError(header)
+    return read_exact(stream, size - 8)
+
 def stream_video(max_frames=3):
     received = 0
     while received < max_frames:
         info = post("video/format")
-        frame_bytes = info["width"] * info["height"] * 3
         url = f"{BASE}/video/stream?{urlencode({'generation': info['generation']})}"
         try:
             with urlopen(url, timeout=10) as res:
+                if not read_box(res, b"ftyp") or not read_box(res, b"moov"):
+                    continue
                 while received < max_frames:
-                    frame = read_exact(res, frame_bytes)
+                    if not read_box(res, b"moof"):
+                        break
+                    frame = read_box(res, b"mdat")
                     if frame is None:
                         break  # 切断・世代交代時は format を再取得
                     received += 1
@@ -149,6 +169,8 @@ def stream_audio(max_blocks=5, frames_per_block=480):
 
 #### Python（`openapi-python-client`）
 
+`openapi-python-client generate` には `{"content_type_overrides":{"video/mp4":"application/octet-stream"}}` を保存した JSON ファイルを `--config` で指定し、`video/mp4` をバイナリ応答として扱います。HTTP の Content-Type は `video/mp4` のままです。
+
 `video_observe.sync_detailed` で静止画を `content` から取得できます。`video_stream` / `audio_stream` の自動生成メソッドは本文全体を読み切るため、連続配信には `get_httpx_client().stream` を使います。
 
 ```python
@@ -164,15 +186,14 @@ with Client(base_url="http://127.0.0.1:10740/api/v1") as client:
     info = video_format.sync(client=client, body=m.Empty())
     if isinstance(info, m.Problem):
         raise RuntimeError(info.code, info.detail)
-    size = info.width * info.height * 3
     with client.get_httpx_client().stream(
         "GET", "/video/stream", params={"generation": info.generation}, timeout=10
     ) as response:
         if response.status_code != 200:
             raise RuntimeError(response.status_code, response.read())
-        frame = next(response.iter_bytes(chunk_size=size), b"")
-        if len(frame) == size:
-            print("BGR24", len(frame))
+        header = next(response.iter_bytes(chunk_size=8))
+        assert header[4:] == b"ftyp"
+        print("ftyp", int.from_bytes(header[:4], "big"))
 ```
 
 #### TypeScript（`openapi-typescript` + `openapi-fetch`）
@@ -193,7 +214,7 @@ console.log(shot.response.headers.get("X-Iota-At-Us"), shot.data.byteLength);
 
 const info = await client.POST("/video/format", { body: {} });
 if (!info.data) throw info.error;
-const { generation, width, height } = info.data;
+const { generation } = info.data;
 const stream = await client.GET("/video/stream", {
   params: { query: { generation } },
   parseAs: "stream",
@@ -202,22 +223,22 @@ if (!stream.data) throw stream.error;
 
 const reader = stream.data.getReader();
 try {
-  const frame = new Uint8Array(width * height * 3);
+  const header = new Uint8Array(8);
   let pos = 0;
-  while (pos < frame.length) {
+  while (pos < header.length) {
     const { value, done } = await reader.read();
-    if (done) throw new Error("1 フレームの受信前に配信が終了しました");
-    const part = value.subarray(0, frame.length - pos);
-    frame.set(part, pos);
+    if (done) throw new Error("MP4 ヘッダーが不完全です");
+    const part = value.subarray(0, header.length - pos);
+    header.set(part, pos);
     pos += part.length;
   }
-  console.log("BGR24", pos);
+  console.log(new TextDecoder().decode(header.slice(4)), new DataView(header.buffer).getUint32(0));
 } finally {
   await reader.cancel();
 }
 ```
 
-上は 1 フレームだけ受け取って閉じる例です。連続して読む場合は、チャンクで読み越した分を次フレームの先頭へ引き継いでください（音声もサンプル組の途中で区切られることがあります）。
+上は最初の MP4 ボックスのヘッダーを確認して閉じる例です。連続して読む場合は、チャンクで読み越した分を次の読み取りへ引き継いでください（音声もサンプル組の途中で区切られることがあります）。
 
 ## PCM の読み方
 
@@ -279,11 +300,12 @@ Windows では次の手順を使います。
 ## バッファと計測
 
 - 取得スレッドはネットワーク書き込みを待ちません。
-  - 映像: 最新 1 枚のみ共有し、送信側は直前に送ったものより新しい 1 枚を選びます。
+  - 映像: 購読者間で圧縮結果を共有します。未送信の断片が共有バッファ（4 枚）から失われた場合は、次のキーフレームから再開します。最後の購読者が切断すると圧縮を停止します。
   - 音声: 受信者ごとにバイト位置を管理し、共有バッファ容量を超過して遅れた受信者だけを最古の残存位置へ進めます。
 - 音声バッファ容量は `audio_buffer_us × rate / 1,000,000` の端数切り捨て（最小 1 組）です。HTTP 層や OS に引き渡し済みのデータは容量に含めません。
 - 取得途絶は、接続開始→初期化完了、初期化完了→初回データ、以降の各データ到着間隔を `timeout_us` で監視します。
 - 模擬信号には計測用の連番と取得時刻を埋め込んでいます（縮小前の RAW と PCM のみ。実機信号には入れません）。
+  - 配信の計測には MP4 の `mfhd` の連番と `tfdt` の時刻を使います。圧縮後の画素から最下位ビットは復元できません。
   - 模擬映像: 色帯上に十進連番を描画し、1 枚の先頭 128 バイトの最下位 1 ビットに埋め込みます。
   - 模擬音声: 48 kHz ステレオ `s16le` の 1 kHz 正弦波を 480 組ずつ生成し、先頭 128 サンプル（左右交互 64 組、区間先頭から 0, 2, …, 254 バイト目）の最下位 1 ビットに埋め込みます。
   - ビット配置: 前半 64 ビットが 0 始まりの連番（`u64`）、後半 64 ビットがサーバー時計による取得時刻 µs（`i64`）で、いずれも下位ビット順です。

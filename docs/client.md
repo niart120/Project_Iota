@@ -182,11 +182,17 @@ finally:
 
 入力送信時刻より後に取得した画像であっても、ゲーム機内での入力認識や画面反映は保証しません。連続配信の受信と世代管理は [映像・音声と Ponkan](media.md) を参照してください。
 
-### RAW 静止画と映像配信の受信バッファ
+### 映像配信の受信と画素の取得
 
-1080p60 の映像配信や原寸 RAW 静止画で時々受信に時間がかかる場合は、**クライアントの TCP 受信バッファ（`SO_RCVBUF`）を 1 接続あたり 8 MiB** に設定して既定値と比較することを推奨します。対象は `GET video/stream` と `POST video/observe`（`format: "raw"`）で、8 MiB は 8,388,608 バイトです。設定できない HTTP クライアントでも利用できます。
+HTTP API 3.0.0 の `GET video/stream` は H.264 の fragmented MP4 を返します。BGR24 を固定長で読んでいたクライアントは [MP4 の受信例](media.md#ストリームの受信例) に従って復号してください。FFmpeg は入力形式を自動判定できるので、`-f rawvideo`、画素形式、寸法、フレームレートの入力指定を外します。
 
-接続前に設定し、既存の接続プールを使っている場合は対象の接続を作り直します。例えば Rust の [hyper-util 0.1.22](https://docs.rs/hyper-util/0.1.22/hyper_util/client/legacy/connect/struct.HttpConnector.html#method.set_recv_buffer_size) では、クライアントの構築に使う `HttpConnector` に `connector.set_recv_buffer_size(Some(8 * 1024 * 1024))` を指定します。1 回の読み取りで 8 MiB を待つ必要はありません。映像は従来どおり 1 枚分を読み切って処理します。
+正確な画素値が必要なときは `POST video/observe` に `{"format":"raw"}` を送り、次からは前回の `X-Iota-At-Us` を `after_us` に、待機上限を `wait_us` に指定します。最新画像を返すため、全フレームの取得は保証しません。
+
+### RAW 静止画の受信バッファ
+
+原寸 RAW 静止画で時々受信に時間がかかる場合は、**クライアントの TCP 受信バッファ（`SO_RCVBUF`）を 1 接続あたり 8 MiB** に設定して既定値と比較することを推奨します。対象は `POST video/observe`（`format: "raw"`）で、8 MiB は 8,388,608 バイトです。設定できない HTTP クライアントでも利用できます。
+
+接続前に設定し、既存の接続プールを使っている場合は対象の接続を作り直します。例えば Rust の [hyper-util 0.1.22](https://docs.rs/hyper-util/0.1.22/hyper_util/client/legacy/connect/struct.HttpConnector.html#method.set_recv_buffer_size) では、クライアントの構築に使う `HttpConnector` に `connector.set_recv_buffer_size(Some(8 * 1024 * 1024))` を指定します。1 回の読み取りで 8 MiB を待つ必要はありません。
 
 接続数に応じたメモリ使用量と CPU 負荷を確認してください。受信後の処理が追いつかない場合は、画像を使う時点での経過時間も確認します。最新画像だけでよい用途では、受信と画像処理を分け、読み終えた最新の 1 枚だけを処理待ちにします。
 
