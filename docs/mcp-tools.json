@@ -1348,6 +1348,21 @@
         },
         "Video": {
           "properties": {
+            "bitrate_bps": {
+              "default": 16000000,
+              "format": "uint32",
+              "maximum": 50000000,
+              "minimum": 1000000,
+              "type": "integer"
+            },
+            "codec": {
+              "default": "h264",
+              "enum": [
+                "h264",
+                "h265"
+              ],
+              "type": "string"
+            },
             "fps": {
               "description": "公称フレームレート（FPS）。一定周期での送信は保証しない。",
               "exclusiveMinimum": 0,
@@ -1383,7 +1398,9 @@
             "width",
             "height",
             "fps",
-            "pixel_format"
+            "pixel_format",
+            "codec",
+            "bitrate_bps"
           ],
           "type": "object"
         },
@@ -1953,6 +1970,21 @@
         },
         "Video": {
           "properties": {
+            "bitrate_bps": {
+              "default": 16000000,
+              "format": "uint32",
+              "maximum": 50000000,
+              "minimum": 1000000,
+              "type": "integer"
+            },
+            "codec": {
+              "default": "h264",
+              "enum": [
+                "h264",
+                "h265"
+              ],
+              "type": "string"
+            },
             "fps": {
               "description": "公称フレームレート（FPS）。一定周期での送信は保証しない。",
               "exclusiveMinimum": 0,
@@ -1988,7 +2020,9 @@
             "width",
             "height",
             "fps",
-            "pixel_format"
+            "pixel_format",
+            "codec",
+            "bitrate_bps"
           ],
           "type": "object"
         },
@@ -3546,6 +3580,21 @@
         },
         "Video": {
           "properties": {
+            "bitrate_bps": {
+              "default": 16000000,
+              "format": "uint32",
+              "maximum": 50000000,
+              "minimum": 1000000,
+              "type": "integer"
+            },
+            "codec": {
+              "default": "h264",
+              "enum": [
+                "h264",
+                "h265"
+              ],
+              "type": "string"
+            },
             "fps": {
               "description": "公称フレームレート（FPS）。一定周期での送信は保証しない。",
               "exclusiveMinimum": 0,
@@ -3581,7 +3630,9 @@
             "width",
             "height",
             "fps",
-            "pixel_format"
+            "pixel_format",
+            "codec",
+            "bitrate_bps"
           ],
           "type": "object"
         },

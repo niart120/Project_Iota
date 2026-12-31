@@ -71,9 +71,10 @@ def check_format(kind, fmt, generations):
     if kind == "video":
         assert (
             fmt["pixel_format"] == "bgr24"
+            and fmt["codec"] in ("h264", "h265") and fmt["bitrate_bps"] > 0
             and min(fmt["width"], fmt["height"], fmt["fps"]) > 0
         )
-        return fmt["width"] * fmt["height"] * 3
+        return None
     assert min(fmt["channels"], fmt["rate"]) > 0
     width = {"u8": 1, "s16le": 2, "s24le": 3, "s32le": 4, "f32le": 4, "f64le": 8}[
         fmt["sample"]
@@ -93,6 +94,16 @@ def stream(port, kind, generation):
         conn.close()
 
 
+def read_box(response, kind):
+    header = response.read(8)
+    if not header:
+        return False
+    n = int.from_bytes(header[:4], "big")
+    assert header[4:] == kind and 8 < n <= 16_777_216
+    assert len(response.read(n - 8)) == n - 8
+    return True
+
+
 class Reader:
     # One reader per connection. Only progress crosses the thread boundary.
     def __init__(self, pool, port, kind, fmt, size):
@@ -105,8 +116,16 @@ class Reader:
     def read(self, port, kind, size):
         with stream(port, kind, self.fmt["generation"]) as response:
             assert response.status == 200, response.status
-            while not self.abort.is_set() and (data := response.read(size)):
-                if len(data) != size:
+            if kind == "video":
+                assert response.getheader("Content-Type") == "video/mp4"
+                assert read_box(response, b"ftyp") and read_box(response, b"moov")
+            while not self.abort.is_set():
+                if kind == "video":
+                    if not read_box(response, b"moof") or not read_box(response, b"mdat"):
+                        break
+                elif not (data := response.read(size)):
+                    break
+                elif len(data) != size:
                     # PCM may end between two 1024-frame blocks.
                     assert kind == "audio" and len(data) % (size // 1024) == 0
                     assert not response.read(1)

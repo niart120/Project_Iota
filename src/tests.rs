@@ -20,6 +20,51 @@ fn default_port_with_no_config_or_omitted_port() {
     );
 }
 
+#[tokio::test]
+async fn video_stream_codec_defaults_to_avc_and_accepts_hevc() {
+    let file = tempfile::NamedTempFile::new().unwrap();
+    for (settings, expected) in [("", "h264"), ("codec='h265'", "h265")] {
+        std::fs::write(file.path(), format!("[video_stream]\n{settings}")).unwrap();
+        let c = Config::load(Some(file.path().to_owned())).unwrap();
+        let (s, r, worker) = fixture_with(|config| config.video_stream = c.video_stream);
+        request(
+            &r,
+            "POST",
+            "/api/v1/video/connect",
+            r#"{"device":"mock"}"#,
+            200,
+        )
+        .await;
+        let format = request(&r, "POST", "/api/v1/video/format", "{}", 200).await;
+        assert_eq!(format["codec"], expected);
+        assert_eq!(format["pixel_format"], "bgr24");
+        s.media.shutdown_all().await.unwrap();
+        worker.begin_shutdown().await.unwrap();
+    }
+}
+
+#[test]
+fn video_stream_settings_are_validated_at_startup() {
+    let file = tempfile::NamedTempFile::new().unwrap();
+    let read = |s: &str| {
+        std::fs::write(file.path(), format!("[video_stream]\n{s}")).unwrap();
+        Config::load(Some(file.path().to_owned()))
+    };
+    for bitrate in [1_000_000, 8_000_000, 50_000_000] {
+        let c = read(&format!("codec='h264'\nbitrate_bps={bitrate}")).unwrap();
+        assert_eq!(c.video_stream.bitrate_bps, bitrate);
+    }
+    for s in [
+        "codec='av1'",
+        "codec={h264={}}",
+        "bitrate_bps=999999",
+        "bitrate_bps=50000001",
+        "bitrate=16",
+    ] {
+        assert!(read(s).is_err(), "{s}");
+    }
+}
+
 #[test]
 fn configured_video_mode_requires_generic_video() {
     let config = tempfile::NamedTempFile::new().unwrap();
@@ -211,7 +256,7 @@ async fn mcp_tool_policies_and_unknown_arguments() {
 
 #[tokio::test]
 async fn mcp_capture_keeps_timing_out_of_content() {
-    let (_, r, input_worker) = fixture();
+    let (s, r, input_worker) = fixture();
     for kind in ["input", "video"] {
         request(
             &r,
@@ -222,6 +267,8 @@ async fn mcp_capture_keeps_timing_out_of_content() {
         )
         .await;
     }
+    // 接続成功時にはまだ最初の画像が届いていない場合がある。
+    s.media.snapshot(Some(0), 1_000_000).await.unwrap();
     let result = tool(
         &r,
         "act_and_observe",

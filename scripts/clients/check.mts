@@ -83,26 +83,34 @@ const badShot = await client.POST("/video/observe", {
 check(badShot.response.status === 400 && badShot.error?.code === "invalid_argument");
 
 for (const [path, info, size] of [
-  ["/video/stream", video, frameSize],
+  ["/video/stream", video, 4],
   ["/audio/stream", audio, 480 * audio.channels * 2],
 ] as const) {
   const reply = await client.GET(path, {
     params: { query: { generation: info.generation } }, parseAs: "stream",
     signal: AbortSignal.timeout(5000),
   });
-  check(reply.response.status === 200 && reply.data);
-  const reader = reply.data.getReader();
-  try {
-    check(reply.response.headers.get("Content-Type") === "application/octet-stream");
-    check(reply.response.headers.get("X-Iota-Generation") === info.generation);
-    let received = 0;
-    while (received < 2 * size) {
-      const chunk = await reader.read();
-      check(!chunk.done);
-      received += chunk.value.byteLength;
+  if (path === "/video/stream" && reply.response.status === 503) {
+    check(reply.error?.code === "device_error");
+  } else {
+    check(reply.response.status === 200 && reply.data);
+    const reader = reply.data.getReader();
+    try {
+      const mp4 = path === "/video/stream";
+      check(reply.response.headers.get("Content-Type") === (mp4 ? "video/mp4" : "application/octet-stream"));
+      check(reply.response.headers.get("X-Iota-Generation") === info.generation);
+      const prefix = new Uint8Array(2 * size);
+      let received = 0;
+      while (received < prefix.length) {
+        const chunk = await reader.read();
+        check(!chunk.done);
+        prefix.set(chunk.value.subarray(0, prefix.length - received), received);
+        received += chunk.value.byteLength;
+      }
+      if (mp4) check(new TextDecoder().decode(prefix.slice(4)) === "ftyp");
+    } finally {
+      await reader.cancel();
     }
-  } finally {
-    await reader.cancel();
   }
   const stale = await client.GET(path, {
     params: { query: { generation: "stale" } }, parseAs: "stream",

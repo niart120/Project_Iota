@@ -15,6 +15,8 @@ fn typed_formats_serialize_as_flat_objects() {
     assert_eq!(format["height"], 1);
     assert_eq!(format["fps"], 60.0);
     assert_eq!(format["pixel_format"], "bgr24");
+    assert_eq!(format["codec"], "h264");
+    assert_eq!(format["bitrate_bps"], 16_000_000);
     assert_eq!(format["generation"], crate::ids::generation(42));
     let pcm = Track::new(43, 500_000);
     pcm.open(Format::Audio(Pcm {
@@ -115,11 +117,11 @@ async fn observation_is_strict_and_disconnect_discards_last_frame() {
 #[test]
 fn video_skips_intermediate_frames_but_does_not_repeat() {
     let track = video();
-    let mut cursor = 0;
     track.push(12, Bytes::from_static(b"123456"));
     track.push(18, Bytes::from_static(b"abcdef"));
-    assert_eq!(track.next(&mut cursor), Some(Bytes::from_static(b"abcdef")));
-    assert_eq!(track.next(&mut cursor), None);
+    let (seq, frame) = track.latest_video(0).unwrap();
+    assert_eq!(frame.bgr, Bytes::from_static(b"abcdef"));
+    assert!(track.latest_video(seq).is_none());
 }
 
 #[test]
@@ -277,7 +279,10 @@ fn test_media() -> (Media, std::thread::JoinHandle<()>) {
         path: "target/media-test-logs".into(),
         ..Default::default()
     });
-    (Media::new(64, 48, 60, 5_000_000, 500_000, log), writer)
+    (
+        Media::new(64, 48, 60, 5_000_000, 500_000, Default::default(), log),
+        writer,
+    )
 }
 
 #[tokio::test]

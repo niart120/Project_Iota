@@ -1,5 +1,6 @@
 #[cfg(target_os = "linux")]
 mod linux;
+mod mp4;
 mod notices;
 mod package;
 mod server;

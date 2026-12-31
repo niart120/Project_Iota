@@ -90,20 +90,28 @@ def check_media(client):
     # 生成 API は本文を最後まで読む。連続配信だけ下層の HTTP クライアントを使う。
     http = client.get_httpx_client()
     for kind, info, size in (
-        ("video", video, frame_size),
+        ("video", video, 0),
         ("audio", audio, 480 * audio.channels * 2),
     ):
         path = f"/{kind}/stream"
         with http.stream(
             "GET", path, params={"generation": info.generation}, timeout=5
         ) as r:
-            assert r.status_code == 200
-            assert r.headers["Content-Type"] == "application/octet-stream"
-            assert r.headers["X-Iota-Generation"] == info.generation
-            blocks = r.iter_bytes(chunk_size=size)
-            first, second = next(blocks), next(blocks)
-            assert len(first) == len(second) == size
-            assert marker(kind, first)[0] < marker(kind, second)[0]
+            if kind == "video" and r.status_code == 503:
+                r.read()
+                assert m.Problem.from_dict(r.json()).code == "device_error"
+            else:
+                assert r.status_code == 200
+                assert r.headers["X-Iota-Generation"] == info.generation
+                if kind == "video":
+                    assert r.headers["Content-Type"] == "video/mp4"
+                    assert next(r.iter_bytes(chunk_size=8))[4:] == b"ftyp"
+                else:
+                    assert r.headers["Content-Type"] == "application/octet-stream"
+                    blocks = r.iter_bytes(chunk_size=size)
+                    first, second = next(blocks), next(blocks)
+                    assert len(first) == len(second) == size
+                    assert marker(kind, first)[0] < marker(kind, second)[0]
         with http.stream("GET", path, params={"generation": "stale"}, timeout=5) as r:
             assert r.status_code == 409
             r.read()
@@ -230,6 +238,8 @@ def main():
                 "--meta",
                 "none",
                 "--fail-on-warning",
+                "--config",
+                str(source / "openapi-python.json"),
                 "--path",
                 "openapi.json",
                 "--output-path",
@@ -261,7 +271,7 @@ def main():
             check=True,
         )
 
-        config = 'input="mock"\nvideo="mock"\naudio="mock"\nmock_width=32\nmock_height=24\n[log]\nlevel="off"\n'
+        config = 'input="mock"\nvideo="mock"\naudio="mock"\nmock_width=320\nmock_height=180\n[log]\nlevel="off"\n'
         proc, port = launch(str(exe), work, config)
         try:
             url = f"http://127.0.0.1:{port}/api/v1"

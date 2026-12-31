@@ -227,6 +227,7 @@ fn server(mut c: Config, log: Arc<Log>) -> (App, input::InputWorker) {
             c.mock_fps,
             c.timeout_us,
             c.audio_buffer_us,
+            c.video_stream,
             log.clone(),
         ),
         log,

@@ -43,7 +43,7 @@ impl Buffer {
             },
         }
     }
-    fn info(&self, generation: u64) -> StreamFormat {
+    fn info(&self, generation: u64, stream: crate::config::VideoStream) -> StreamFormat {
         match self {
             Self::Video {
                 width, height, fps, ..
@@ -53,6 +53,7 @@ impl Buffer {
                 height: *height,
                 fps: *fps,
                 pixel_format: PixelFormat::Bgr24,
+                stream,
             }),
             Self::Audio { pcm, .. } => StreamFormat::Audio(Audio {
                 generation,
@@ -63,10 +64,12 @@ impl Buffer {
 }
 
 pub(super) struct Track {
+    pub(super) stream: crate::config::VideoStream,
+    pub(super) encoder: video_stream::Hub,
     pub(super) generation: u64,
     buffer_us: i64,
     pub(super) changed: watch::Sender<()>,
-    stopped: tokio::sync::Notify,
+    pub(super) stopped: tokio_util::sync::CancellationToken,
     state: Mutex<State>,
 }
 
@@ -80,10 +83,12 @@ struct State {
 impl Track {
     pub(super) fn new(generation: u64, buffer_us: i64) -> Self {
         Self {
+            encoder: Default::default(),
+            stream: Default::default(),
             generation,
             buffer_us,
             changed: watch::channel(()).0,
-            stopped: tokio::sync::Notify::new(),
+            stopped: tokio_util::sync::CancellationToken::new(),
             state: Mutex::new(State {
                 closed: false,
                 error: None,
@@ -161,18 +166,21 @@ impl Track {
         drop(s);
         self.changed.send_replace(());
     }
-    pub(super) fn next(&self, cursor: &mut u64) -> Option<Bytes> {
+    pub(super) fn latest_video(&self, last: u64) -> Option<(u64, Frame)> {
         let s = self.state.lock().unwrap();
         match s.buffer.as_ref()? {
             Buffer::Video {
-                sequence, latest, ..
-            } => {
-                if *cursor >= *sequence {
-                    return None;
-                }
-                *cursor = *sequence;
-                Some(latest.as_ref()?.bgr.clone())
-            }
+                sequence,
+                latest: Some(frame),
+                ..
+            } if *sequence > last => Some((*sequence, frame.clone())),
+            _ => None,
+        }
+    }
+    pub(super) fn next(&self, cursor: &mut u64) -> Option<Bytes> {
+        let s = self.state.lock().unwrap();
+        match s.buffer.as_ref()? {
+            Buffer::Video { .. } => None,
             Buffer::Audio {
                 end_bytes, packets, ..
             } => {
@@ -221,7 +229,7 @@ impl Track {
                 left
             };
             tokio::select! {
-                _ = self.stopped.notified() => return false,
+                _ = self.stopped.cancelled() => return false,
                 _ = tokio::time::sleep(Duration::from_micros(left as u64)) => {}
             }
         }
@@ -237,13 +245,16 @@ impl Track {
         s.error = error;
         s.buffer = None;
         self.changed.send_replace(());
-        self.stopped.notify_one();
+        self.stopped.cancel();
     }
     pub(super) fn status(&self, device: &str) -> Status {
         self.status_locked(&self.state.lock().unwrap(), device)
     }
     fn status_locked(&self, s: &State, device: &str) -> Status {
-        let format = s.buffer.as_ref().map(|buffer| buffer.info(self.generation));
+        let format = s
+            .buffer
+            .as_ref()
+            .map(|buffer| buffer.info(self.generation, self.stream));
         Status {
             status: if format.is_some() {
                 MediaStatus::Connected
@@ -263,7 +274,7 @@ impl Track {
         let s = self.state.lock().unwrap();
         s.buffer
             .as_ref()
-            .map(|buffer| buffer.info(self.generation))
+            .map(|buffer| buffer.info(self.generation, self.stream))
             .ok_or_else(disconnected)
     }
     pub(super) async fn ready(&self, device: &str) -> Result<Status> {

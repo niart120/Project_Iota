@@ -6,6 +6,7 @@ pub struct Config {
     pub port: u16,
     pub input: Option<crate::input::Target>,
     pub video: Option<String>,
+    pub video_stream: VideoStream,
     pub video_mode: Option<crate::media::VideoMode>,
     pub audio: Option<String>,
     pub mock_width: u32,
@@ -74,6 +75,7 @@ impl Default for Config {
             input: None,
             video: None,
             video_mode: None,
+            video_stream: VideoStream::default(),
             audio: None,
             mock_width: 1920,
             mock_height: 1080,
@@ -126,6 +128,7 @@ impl Config {
                 }
             };
         }
+        check_range!(video_stream.bitrate_bps, 1_000_000, 50_000_000);
         check_range!(port, 1, 65535);
         check_range!(mock_width, 16, 8192);
         check_range!(mock_height, 16, 8192);
@@ -164,5 +167,39 @@ impl Config {
             return Err("video_mode には汎用映像機器の video を指定してください".into());
         }
         Ok(c)
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, Deserialize, serde::Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "lowercase", try_from = "String")]
+#[schemars(inline)]
+pub enum Codec {
+    #[default]
+    H264,
+    H265,
+}
+impl TryFrom<String> for Codec {
+    type Error = &'static str;
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        match value.as_str() {
+            "h264" => Ok(Self::H264),
+            "h265" => Ok(Self::H265),
+            _ => Err("video_stream.codec は h264 または h265 を指定してください"),
+        }
+    }
+}
+#[derive(Debug, Clone, Copy, Deserialize, serde::Serialize, schemars::JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct VideoStream {
+    pub codec: Codec,
+    #[schemars(range(min = 1000000, max = 50000000))]
+    pub bitrate_bps: u32,
+}
+impl Default for VideoStream {
+    fn default() -> Self {
+        Self {
+            codec: Codec::H264,
+            bitrate_bps: 16_000_000,
+        }
     }
 }

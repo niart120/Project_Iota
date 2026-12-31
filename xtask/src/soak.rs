@@ -128,6 +128,8 @@ fn check_mock(status: &Value) -> Result<()> {
         || video["height"] != 1080
         || video["fps"].as_f64() != Some(60.0)
         || video["pixel_format"] != "bgr24"
+        || video["codec"] != "h264"
+        || video["bitrate_bps"] != 16_000_000
         || audio["rate"] != 48000
         || audio["channels"] != 2
         || audio["sample"] != "s16le"
@@ -163,6 +165,7 @@ impl Trial<'_> {
         let streams = client().read_timeout(WAIT).build()?;
         let (streams, start) =
             timeout(WAIT, Streams::start(&streams, base, &status, self.seconds)).await??;
+        self.run["startup_us"] = json!(streams.startup_us);
         self.run["start_us"] = json!(start);
         self.run["baseline"] = json!(platform::usage(&process)?);
         self.save()?;

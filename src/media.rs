@@ -6,6 +6,7 @@ mod camera;
 mod convert;
 mod mock;
 mod modes;
+mod video_stream;
 pub(crate) use modes::generic as generic_video;
 pub use modes::{VideoMode, VideoModes};
 mod pcm;
@@ -136,6 +137,8 @@ pub struct Video {
     /// 公称フレームレート（FPS）。一定周期での送信は保証しない。
     fps: f64,
     pixel_format: PixelFormat,
+    #[serde(flatten)]
+    stream: crate::config::VideoStream,
 }
 
 #[derive(Debug, Serialize, schemars::JsonSchema)]
@@ -192,6 +195,7 @@ pub struct Media {
 
 #[derive(Default)]
 struct Slots {
+    stream: crate::config::VideoStream,
     generation: u64,
     sessions: [Option<Session>; 2],
     listings: [Listing<Devices>; 2],
@@ -233,7 +237,9 @@ impl Slots {
                 return Err(releasing());
             }
         }
-        let track = Arc::new(Track::new(self.generation + 1, buffer_us));
+        let mut track = Track::new(self.generation + 1, buffer_us);
+        track.stream = self.stream;
+        let track = Arc::new(track);
         let (source, worker) = if let Some(other) = &self.sessions[kind.other() as usize]
             && ponkan::valid_device(device)
             && ponkan::valid_device(&other.source.device)
@@ -272,10 +278,14 @@ impl Media {
         fps: u32,
         timeout_us: i64,
         audio_buffer_us: i64,
+        stream: crate::config::VideoStream,
         log: Arc<Log>,
     ) -> Self {
         Self {
-            slots: Arc::default(),
+            slots: Arc::new(Mutex::new(Slots {
+                stream,
+                ..Default::default()
+            })),
             ponkan_scan: Arc::default(),
             monitors: tokio_util::task::TaskTracker::new(),
             #[cfg(test)]
@@ -546,24 +556,39 @@ impl Media {
         Ok((track.generation, picture))
     }
 
-    pub fn stream(
+    pub async fn stream(
         &self,
         kind: Kind,
         generation: Option<u64>,
     ) -> Result<(
         u64,
+        &'static str,
         impl Stream<Item = std::result::Result<Bytes, std::convert::Infallible>>
         + Send
         + 'static
         + use<>,
     )> {
         let track = self.track(kind)?;
-        track.format()?;
+        let format = track.format()?;
         let actual = track.generation;
         if generation.is_some_and(|g| g != actual) {
             return Err(Error::new(
                 crate::Code::FormatChanged,
                 "指定された接続世代が現在の世代と一致しません。形式を再取得してください",
+            ));
+        }
+        if let StreamFormat::Video(video) = format {
+            let stream = video_stream::subscribe(
+                track,
+                video,
+                Duration::from_micros(self.timeout_us as u64),
+                self.log.clone(),
+            )
+            .await?;
+            return Ok((
+                actual,
+                "video/mp4",
+                futures_util::future::Either::Left(stream),
             ));
         }
         let mut change = track.changed.subscribe();
@@ -577,6 +602,10 @@ impl Media {
                 }
             }
         };
-        Ok((actual, stream))
+        Ok((
+            actual,
+            "application/octet-stream",
+            futures_util::future::Either::Right(stream),
+        ))
     }
 }

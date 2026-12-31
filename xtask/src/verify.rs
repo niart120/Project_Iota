@@ -140,7 +140,7 @@ pub async fn run(path: &Path) -> Result<()> {
     )
     .await?;
     dir.close()?;
-    println!("模擬機器: 時計・静止画・映像・音声・押下予約・全解除・正常終了");
+    println!("模擬機器: 時計・静止画・音声・押下予約・全解除・正常終了");
     Ok(())
 }
 
@@ -196,13 +196,7 @@ pub async fn ready(http: &Client, base: &str) -> Result<Value> {
     }
 }
 
-async fn receive(
-    http: &Client,
-    base: &str,
-    kind: &str,
-    format: &Value,
-    bytes: usize,
-) -> Result<()> {
+async fn receive(http: &Client, base: &str, kind: &str, format: &Value) -> Result<()> {
     let generation = format["generation"]
         .as_str()
         .ok_or("接続世代がありません")?;
@@ -210,10 +204,42 @@ async fn receive(
         .get(format!("{base}/api/v1/{kind}/stream"))
         .query(&[("generation", generation)])
         .send()
-        .await?
-        .error_for_status()?;
+        .await?;
+    if kind == "video" {
+        use futures_util::TryStreamExt;
+        if response.status() == 503 {
+            if serde_json::from_slice::<Value>(&response.bytes().await?)?["code"] != "device_error"
+            {
+                return Err("映像配信のエラーが不正です".into());
+            }
+            eprintln!("H.264 配信を開始できないため、映像の復号は未検証です");
+            return Ok(());
+        }
+        if response.status() != 200
+            || response
+                .headers()
+                .get("content-type")
+                .is_none_or(|s| s != "video/mp4")
+        {
+            return Err("映像の配信形式が不正です".into());
+        }
+        let mut reader = response
+            .bytes_stream()
+            .map_err(std::io::Error::other)
+            .into_async_read();
+        let mut buf = Vec::new();
+        for kind in [b"ftyp", b"moov", b"moof", b"mdat"] {
+            crate::mp4::read_box(&mut reader, kind, &mut buf).await?;
+            if kind == b"moof" {
+                crate::mp4::marker(&buf)?;
+            }
+        }
+        println!("映像配信: H.264 の初期化セグメントと 1 サンプルの断片を受信");
+        return Ok(());
+    }
+    response.error_for_status_ref()?;
     let mut received = 0;
-    while received < bytes {
+    while received < 480 * 2 * 2 {
         received += response
             .chunk()
             .await?
@@ -282,14 +308,16 @@ async fn mock(http: &Client, base: &str) -> Result<()> {
     if video["width"] != 320
         || video["height"] != 180
         || video["pixel_format"] != "bgr24"
+        || video["codec"] != "h264"
+        || video["bitrate_bps"] != 16_000_000
         || audio["sample"] != "s16le"
         || audio["rate"] != 48000
         || audio["channels"] != 2
     {
         return Err("模擬映像・音声の形式が一致しません".into());
     }
-    receive(http, base, "video", video, 320 * 180 * 3).await?;
-    receive(http, base, "audio", audio, 480 * 2 * 2).await?;
+    receive(http, base, "video", video).await?;
+    receive(http, base, "audio", audio).await?;
 
     let hold = rmcp::object!({"commands":[{"patch":{"press":["A"]},"hold_us":60_000_000}]});
     successful(

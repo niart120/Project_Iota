@@ -8,7 +8,11 @@ description = "Local game I/O proxy for AI agents and automation clients"
 
 [workspace]
 members = ["xtask"]
+exclude = ["vendor/moq-video"]
 resolver = "3"
+
+[patch.crates-io]
+moq-video = { path = "vendor/moq-video" }
 
 [[bin]]
 name = "iota"
@@ -22,6 +26,9 @@ incremental = false
 [profile.dev.package."*"]
 debug = false
 
+[profile.release]
+lto = "thin"
+
 [lints.rust]
 unsafe_op_in_unsafe_fn = "deny"
 
@@ -29,6 +36,9 @@ unsafe_op_in_unsafe_fn = "deny"
 undocumented_unsafe_blocks = "warn"
 
 [dependencies]
+moq-video = { version = "=0.22.11", default-features = false, features = ["vaapi", "nvidia"] }
+moq-mux = "0.22.11"
+moq-net = "0.22.6"
 yuv = "0.8"
 zune-jpeg = "0.5.19"
 axum = "0.8"
