@@ -113,17 +113,19 @@ fn cancellation_before_stop_is_an_error() {
 
 #[test]
 fn mf_memory_and_surface_can_be_read_again_after_bad_layout() {
-    // SAFETY: カメラを開かず、MF が確保した 2×2 の RGB32 領域を全て初期化する。
+    // SAFETY: カメラを開かず、MF が確保した 2×2 の RGB24 領域を全て初期化する。
     with_mf(|| unsafe {
         let shape = Layout {
             width: 2,
             height: 2,
             fps: 60.,
+            pixel: Pixel::Bgr24,
+            color: Color::default(),
             stride: 8,
         };
         for surface in [false, true] {
             let buffer = if surface {
-                let buf = MFCreate2DMediaBuffer(2, 2, MFVideoFormat_RGB32.data1, false)?;
+                let buf = MFCreate2DMediaBuffer(2, 2, MFVideoFormat_RGB24.data1, false)?;
                 buf.cast::<IMF2DBuffer2>()?.ContiguousCopyFrom(&[7; 16])?;
                 buf
             } else {
@@ -168,11 +170,11 @@ fn bgr_preserves_colors_and_honors_signed_pitch() {
         width: 2,
         height: 2,
         fps: 60.,
+        pixel: Pixel::Bgr24,
+        color: Color::default(),
         stride: -12,
     };
-    let data = [
-        1, 2, 3, 0, 4, 5, 6, 0, 0, 0, 0, 0, 7, 8, 9, 0, 10, 11, 12, 0,
-    ];
+    let data = [1, 2, 3, 4, 5, 6, 0, 0, 0, 0, 0, 0, 7, 8, 9, 10, 11, 12];
     assert_eq!(
         &pack(&data, 12, -12, shape).unwrap()[..],
         &[7, 8, 9, 10, 11, 12, 1, 2, 3, 4, 5, 6]
@@ -182,7 +184,7 @@ fn bgr_preserves_colors_and_honors_signed_pitch() {
         &[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
     );
     assert!(pack(&data, 0, -12, shape).is_err());
-    assert!(pack(&data[..19], 0, 12, shape).is_err());
+    assert!(pack(&data[..17], 0, 12, shape).is_err());
 }
 #[test]
 #[ignore = "Windows の Media Foundation 列挙"]
@@ -240,6 +242,49 @@ fn release_async_reader_with_an_outstanding_request() {
             stopped?;
         }
         events.after_shutdown(Duration::from_secs(5))
+    })
+    .unwrap();
+}
+
+#[test]
+fn unsupported_native_formats_are_not_advertised() {
+    assert_eq!(pixel(MFVideoFormat_RGB24), Some(Pixel::Bgr24));
+    assert_eq!(pixel(MFVideoFormat_RGB32), None);
+    assert_eq!(pixel(MFVideoFormat_P010), None);
+}
+
+#[test]
+fn mf_color_attributes_override_defaults_independently() {
+    use yuv::{YuvRange, YuvStandardMatrix};
+    // SAFETY: テスト用メディア型に数値属性を設定するだけで機器を開かない。
+    with_mf(|| unsafe {
+        let t = MFCreateMediaType()?;
+        assert_eq!(color(&t), Color::default());
+        t.SetUINT32(&MF_MT_VIDEO_NOMINAL_RANGE, MFNominalRange_0_255.0 as u32)?;
+        assert_eq!(
+            color(&t),
+            Color {
+                matrix: YuvStandardMatrix::Bt709,
+                range: YuvRange::Full
+            }
+        );
+        t.SetUINT32(&MF_MT_YUV_MATRIX, MFVideoTransferMatrix_BT601.0 as u32)?;
+        assert_eq!(
+            color(&t),
+            Color {
+                matrix: YuvStandardMatrix::Bt601,
+                range: YuvRange::Full
+            }
+        );
+        t.DeleteItem(&MF_MT_VIDEO_NOMINAL_RANGE)?;
+        assert_eq!(
+            color(&t),
+            Color {
+                matrix: YuvStandardMatrix::Bt601,
+                range: YuvRange::Limited
+            }
+        );
+        Ok(())
     })
     .unwrap();
 }

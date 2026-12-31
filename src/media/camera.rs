@@ -1,4 +1,5 @@
 //! Media Foundation の非同期 Source Reader。未着のフレームを待たずに切断できる。
+use super::convert::{self, Color, Pixel};
 use super::{Device, Format, Sink, VideoMode, modes::NativeMode, win};
 use bytes::Bytes;
 use std::{
@@ -99,6 +100,8 @@ pub(super) fn list() -> Result<Vec<Device>, String> {
 
 #[derive(Clone, Copy, PartialEq)]
 struct Layout {
+    pixel: Pixel,
+    color: Color,
     width: u32,
     height: u32,
     fps: f64,
@@ -128,45 +131,75 @@ fn dimensions(t: &IMFMediaType) -> WinResult<(u32, u32, u32, u32)> {
     }
 }
 
-fn layout(reader: &IMFSourceReader) -> WinResult<Layout> {
-    // SAFETY: reader の出力形式だけを使用。RGB32 のみ受け付ける。
-    unsafe {
-        let current = reader.GetCurrentMediaType(VIDEO)?;
-        if current.GetGUID(&MF_MT_SUBTYPE)? != MFVideoFormat_RGB32 {
-            return Err(error("RGB32 に変換できません"));
-        }
-        let (width, height, n, d) = dimensions(&current)?;
-        let fps = f64::from(n) / f64::from(d);
-        let stride = match current.GetUINT32(&MF_MT_DEFAULT_STRIDE) {
-            Ok(s) => s as i32,
-            Err(_) => MFGetStrideForBitmapInfoHeader(MFVideoFormat_RGB32.data1, width)?,
-        };
-        Ok(Layout {
-            width,
-            height,
-            fps,
-            stride,
-        })
+#[allow(non_upper_case_globals)]
+fn pixel(id: GUID) -> Option<Pixel> {
+    match id {
+        MFVideoFormat_YUY2 => Some(Pixel::Yuyv),
+        MFVideoFormat_NV12 => Some(Pixel::Nv12),
+        MFVideoFormat_MJPG => Some(Pixel::Mjpeg),
+        // Media Foundation の RGB24 はメモリ上では B,G,R の順。
+        MFVideoFormat_RGB24 => Some(Pixel::Bgr24),
+        _ => None,
     }
 }
 
-#[allow(non_upper_case_globals)] // Windows SDK の GUID 定数名。
-fn format_name(id: GUID) -> String {
-    match id {
-        MFVideoFormat_YUY2 => "YUYV".into(),
-        MFVideoFormat_NV12 => "NV12".into(),
-        MFVideoFormat_MJPG => "MJPEG".into(),
-        // Media Foundation の RGB24 はメモリ上では B,G,R の順。
-        MFVideoFormat_RGB24 => "BGR24".into(),
-        MFVideoFormat_RGB32 => "BGRX32".into(),
-        _ => {
-            let code = id.data1.to_le_bytes();
-            if code.iter().all(u8::is_ascii_graphic) {
-                String::from_utf8_lossy(&code).into_owned()
-            } else {
-                format!("{id:?}")
-            }
+#[allow(non_upper_case_globals)]
+fn color(t: &IMFMediaType) -> Color {
+    use yuv::{YuvRange, YuvStandardMatrix};
+    let mut color = Color::default();
+    // SAFETY: 確定した形式から独立した二つの整数属性を読み取る。
+    unsafe {
+        if let Ok(matrix) = t.GetUINT32(&MF_MT_YUV_MATRIX) {
+            color.matrix = match MFVideoTransferMatrix(matrix as i32) {
+                MFVideoTransferMatrix_BT601 => YuvStandardMatrix::Bt601,
+                MFVideoTransferMatrix_BT709 => YuvStandardMatrix::Bt709,
+                MFVideoTransferMatrix_SMPTE240M => YuvStandardMatrix::Smpte240,
+                MFVideoTransferMatrix_BT2020_10 | MFVideoTransferMatrix_BT2020_12 => {
+                    YuvStandardMatrix::Bt2020
+                }
+                _ => color.matrix,
+            };
         }
+        if t.GetUINT32(&MF_MT_VIDEO_NOMINAL_RANGE).ok() == Some(MFNominalRange_0_255.0 as u32) {
+            color.range = YuvRange::Full;
+        }
+    }
+    color
+}
+
+fn layout(reader: &IMFSourceReader) -> WinResult<Layout> {
+    // SAFETY: Reader が確定した形式から属性を取得する。
+    unsafe {
+        let current = reader.GetCurrentMediaType(VIDEO)?;
+        let id = current.GetGUID(&MF_MT_SUBTYPE)?;
+        let pixel = pixel(id).ok_or_else(|| error("未対応の映像形式です"))?;
+        let (width, height, n, d) = dimensions(&current)?;
+        let stride = if pixel == Pixel::Mjpeg {
+            0
+        } else {
+            match current.GetUINT32(&MF_MT_DEFAULT_STRIDE) {
+                Ok(v) => v as i32,
+                Err(_) => MFGetStrideForBitmapInfoHeader(id.data1, width)?,
+            }
+        };
+        if let Some((row, _)) = pixel.plane_layout(width, height)
+            && ((stride.unsigned_abs() as usize) < row || (stride < 0 && pixel != Pixel::Bgr24))
+        {
+            return Err(error("MF の行間隔が不正です"));
+        }
+        let color = if matches!(pixel, Pixel::Yuyv | Pixel::Nv12) {
+            color(&current)
+        } else {
+            Color::default()
+        };
+        Ok(Layout {
+            pixel,
+            color,
+            width,
+            height,
+            fps: f64::from(n) / f64::from(d),
+            stride,
+        })
     }
 }
 
@@ -182,7 +215,8 @@ fn native_types(reader: &IMFSourceReader) -> WinResult<Vec<(NativeMode, IMFMedia
             };
             if let Ok((w, h, n, d)) = dimensions(&t)
                 && let Ok(id) = t.GetGUID(&MF_MT_SUBTYPE)
-                && let Some(mode) = NativeMode::new(w, h, n, d, format_name(id))
+                && let Some(input) = pixel(id)
+                && let Some(mode) = NativeMode::new(w, h, n, d, input.name().into())
             {
                 candidates.push((mode, t));
             }
@@ -224,17 +258,22 @@ fn configure(reader: &IMFSourceReader, filter: &VideoMode) -> WinResult<Layout> 
     candidates.sort_by_key(|(mode, _)| mode.rank());
     // SAFETY: この reader から列挙したネイティブ形式を同じ映像ストリームに設定する。
     unsafe {
-        let rgb = MFCreateMediaType()?;
-        rgb.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)?;
-        rgb.SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_RGB32)?;
         let mut failure = error("映像の取得形式が見つかりません");
-        for (_, native) in candidates {
+        for (mode, native) in candidates {
             let result = ex
                 .SetNativeMediaType(VIDEO, &native)
-                .and_then(|_| reader.SetCurrentMediaType(VIDEO, None, &rgb))
+                .and_then(|_| reader.SetCurrentMediaType(VIDEO, None, &native))
                 .and_then(|_| layout(reader));
             match result {
-                Ok(shape) => return Ok(shape),
+                Ok(shape)
+                    if shape.pixel.name() == mode.format
+                        && shape.width == mode.width
+                        && shape.height == mode.height
+                        && shape.fps == mode.fps.value() =>
+                {
+                    return Ok(shape);
+                }
+                Ok(_) => failure = error("MF が異なる映像形式を選択しました"),
                 Err(e) => failure = e,
             }
         }
@@ -242,14 +281,7 @@ fn configure(reader: &IMFSourceReader, filter: &VideoMode) -> WinResult<Layout> 
     }
 }
 
-#[repr(C)]
-struct Bgrx {
-    bgr: [u8; 3],
-    unused: std::mem::MaybeUninit<u8>,
-}
-
-/// base は len バイトの有効なロック範囲。RGB32 の各画素の BGR 成分だけが初期化済み。
-/// pitch が負のとき start は物理的な最終行の先頭にある。
+/// base は len バイトのロック範囲。行末の余白は未初期化の場合がある。
 unsafe fn pack_locked(
     base: *const u8,
     len: usize,
@@ -257,27 +289,47 @@ unsafe fn pack_locked(
     pitch: i32,
     shape: Layout,
 ) -> WinResult<Bytes> {
-    let row = shape.width as usize * 4;
-    let height = shape.height as usize;
+    let Layout {
+        pixel,
+        width,
+        height,
+        color,
+        ..
+    } = shape;
+    let decode = |src: &[u8], stride| {
+        convert::decode(pixel, width, height, stride, src, color)
+            .map(Bytes::from)
+            .map_err(|e| error(e.to_string()))
+    };
+    let Some((row, rows)) = pixel.plane_layout(width, height) else {
+        // SAFETY: 圧縮バッファの現在長だけを参照する。
+        return decode(unsafe { std::slice::from_raw_parts(base, len) }, 0);
+    };
     let step = pitch.unsigned_abs() as usize;
-    if step < row || len < row * height {
-        return Err(error("RGB32 バッファが不足しています"));
+    if step < row || len < row * rows || (pitch < 0 && pixel != Pixel::Bgr24) {
+        return Err(error("映像バッファの長さまたは行間隔が不正です"));
     }
-    let mut out = Vec::with_capacity(shape.width as usize * height * 3);
-    for y in 0..height {
+    if pitch > 0 && step == row && start <= len - row * rows {
+        // SAFETY: 余白のない全行がロック範囲内にある。
+        return decode(
+            unsafe { std::slice::from_raw_parts(base.add(start), row * rows) },
+            row as u32,
+        );
+    }
+    let mut packed = Vec::with_capacity(row * rows);
+    for y in 0..rows {
         let offset = start
             .checked_add_signed(y as isize * pitch as isize)
             .filter(|&p| p <= len - row)
-            .ok_or_else(|| error("RGB32 の行位置が不正です"))?;
-        // SAFETY: 1 行全体がロック範囲内。Bgrx は境界合わせ 1 で未初期化の X も許容。
-        let line = unsafe {
-            std::slice::from_raw_parts(base.add(offset).cast::<Bgrx>(), shape.width as usize)
-        };
-        for pixel in line {
-            out.extend_from_slice(&pixel.bgr);
-        }
+            .ok_or_else(|| error("映像の行位置が不正です"))?;
+        // SAFETY: 検査した行の画素部分だけを読み、余白には触れない。
+        packed.extend_from_slice(unsafe { std::slice::from_raw_parts(base.add(offset), row) });
     }
-    Ok(out.into())
+    if pixel == Pixel::Bgr24 {
+        Ok(packed.into())
+    } else {
+        decode(&packed, row as u32)
+    }
 }
 
 fn copy(sample: &IMFSample, shape: Layout) -> WinResult<Bytes> {
@@ -287,7 +339,9 @@ fn copy(sample: &IMFSample, shape: Layout) -> WinResult<Bytes> {
         let buffer = sample.ConvertToContiguousBuffer()?;
         let mut base = std::ptr::null_mut();
         let mut len = 0;
-        if let Ok(surface) = buffer.cast::<IMF2DBuffer2>() {
+        if shape.pixel != Pixel::Mjpeg
+            && let Ok(surface) = buffer.cast::<IMF2DBuffer2>()
+        {
             let mut top = std::ptr::null_mut();
             let mut pitch = 0;
             surface.Lock2DSize(
@@ -498,7 +552,7 @@ fn capture(source: &IMFMediaSource, sink: &Sink, events: &ReaderEvents) -> WinRe
     // SAFETY: コールバックは reader が COM 参照を保持。別スレッドに渡すのは所有済みデータのみ。
     unsafe {
         attrs.SetUnknown(&MF_SOURCE_READER_ASYNC_CALLBACK, &*callback)?;
-        attrs.SetUINT32(&MF_SOURCE_READER_ENABLE_ADVANCED_VIDEO_PROCESSING, 1)?;
+        attrs.SetUINT32(&MF_READWRITE_DISABLE_CONVERTERS, 1)?;
         attrs.SetUINT32(&MF_LOW_LATENCY, 1)?;
         // ActivateObject を呼んだ側が ShutdownObject で終了する。Reader には委ねない。
         attrs.SetUINT32(&MF_SOURCE_READER_DISCONNECT_MEDIASOURCE_ON_SHUTDOWN, 1)?;

@@ -3,6 +3,7 @@
 mod alsa_capture;
 #[cfg_attr(target_os = "linux", path = "media/v4l2.rs")]
 mod camera;
+mod convert;
 mod mock;
 mod modes;
 pub(crate) use modes::generic as generic_video;
