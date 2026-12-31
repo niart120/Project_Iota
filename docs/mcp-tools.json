@@ -2662,7 +2662,7 @@
       "openWorldHint": true,
       "readOnlyHint": true
     },
-    "description": "未接続の汎用映像機器を一時的に開き、接続時の mode に使える候補を返す。device は list_devices の値。mock と Ponkan は対象外。",
+    "description": "未接続の汎用映像機器を一時的に開き、接続時の mode に使えるネイティブ形式を返す。Windows は YUYV、NV12、MJPEG、BGR24、Linux はこれらと RGB24 に対応する。device は list_devices の値。mock と Ponkan は対象外。",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
