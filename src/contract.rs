@@ -15,7 +15,7 @@ use utoipa::{
 
 #[derive(OpenApi)]
 #[openapi(
-    info(title="IOTA HTTP API",version="3.0.0",description=r#"同じ PC 上の IOTA に接続する。認証や事前セッションは不要。最初に `POST /api/v1/status` に `{}` を送り、接続状態と上限を確認する。
+    info(title="IOTA HTTP API",version="2.0.0",description=r#"同じ PC 上の IOTA に接続する。認証や事前セッションは不要。最初に `POST /api/v1/status` に `{}` を送り、接続状態と上限を確認する。
 
 **接続と共有範囲**
 
