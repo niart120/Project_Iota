@@ -44,7 +44,7 @@ Linux の実機 I/O は Experimental であり、実機構成での連続動作�
 | OS | Windows 11 x64 |
 | シェル（クイックスタート用） | Windows PowerShell 5.1 または PowerShell 7 |
 | OS 機能 | Media Foundation。Windows 11 に標準搭載されていますが、N エディションでは Media Feature Pack が必要です |
-| Ponkan 使用時のみ | D3XX x64 ドライバー（1.3.0.10 以降）と対応する x64 版 `FTD3XX.dll`（未同梱） |
+| Ponkan 使用時のみ | [WinUSB 版 D3XX 1.4.0.6 のドライバーと x64 版 `FTD3XXWU.dll`](docs/media.md#事前準備未同梱)（未同梱） |
 
 ## Windows のクイックスタート
 
@@ -171,7 +171,7 @@ HTTP API と MCP ツールは[安定化期間](docs/client.md#互換性とバー
 | 入力や予約を今すぐ止めたい | `POST http://127.0.0.1:10740/api/v1/input/stop`（本文 `{}`）または MCP の `stop` を実行すると、全予約の取消と全解除を行います。 |
 | 設定ファイル指定時に起動失敗する | stderr に出力された項目名と期待範囲を確認してください。書式誤り、未知の項目、範囲外の値があると起動を拒否します。詳しくは [起動設定・終了・ログ](docs/settings.md) を参照してください。 |
 | `mock.toml` やログを書き込めない | 展開先フォルダまたは `log.path` に書き込み権限がありません。書き込み可能なフォルダへ移すか、TOML の `[log]` で出力先を変更してください。 |
-| DLL エラーが出る・カメラが開けない | 起動には Windows の Media Foundation が必要です。カメラ・マイクのアクセス拒否（`0x80070005`）は Windows のプライバシー設定を確認してください。詳しくは [Windows の映像・録音デバイス](docs/windows.md) を参照してください。Ponkan を使う場合は x64 の D3XX ドライバーと `FTD3XX.dll` を別途導入してください。手順は [映像・音声と Ponkan](docs/media.md) に記載しています。 |
+| DLL エラーが出る・カメラが開けない | 起動には Windows の Media Foundation が必要です。カメラ・マイクのアクセス拒否（`0x80070005`）は Windows のプライバシー設定を確認してください。詳しくは [Windows の映像・録音デバイス](docs/windows.md) を参照してください。Ponkan では [WinUSB ドライバーの適用と x64 版 `FTD3XXWU.dll` の配置](docs/media.md#事前準備未同梱)を確認してください。 |
 
 ## ライセンス
 
