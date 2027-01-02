@@ -44,7 +44,7 @@ Linux の実機 I/O は Experimental であり、実機構成での連続動作�
 | OS | Windows 11 x64 |
 | シェル（クイックスタート用） | Windows PowerShell 5.1 または PowerShell 7 |
 | OS 機能 | Media Foundation。Windows 11 に標準搭載されていますが、N エディションでは Media Feature Pack が必要です |
-| Ponkan 使用時のみ | [D3XX 1.4.0.6 の WinUSB ドライバーと x64 版 `FTD3XXWU.dll`](docs/media.md#事前準備未同梱)（未同梱） |
+| Ponkan 使用時のみ | [WinUSB 版 D3XX 1.4.0.6 のドライバーと x64 版 `FTD3XXWU.dll`](docs/media.md#事前準備未同梱)（未同梱） |
 
 ## Windows のクイックスタート
 
