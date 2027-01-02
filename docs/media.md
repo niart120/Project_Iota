@@ -275,11 +275,13 @@ try {
 
 Linux（Experimental）では CPU に対応する [FTDI D3XX 1.1.8](https://ftdichip.com/drivers/d3xx-drivers/) を導入し、信頼できる共有ライブラリの検索先に `libftd3xx.so` を配置します。機器への読み書きを利用者に許可し、別アプリを閉じてから 3DS の電源を入れます。D3XX がない場合、映像・音声の列挙結果には Ponkan の警告が残ります。汎用機器の取得には不要です。
 
-Windows では次の手順を使います。
+Windows 11 x64 では [FTDI D3XX 1.4.0.6 の WinUSB 版](https://ftdichip.com/drivers/d3xx-drivers/) を使います。WDF 版の `FTD3XX.dll` は読み込みません。ドライバーを切り替えると、同じ Ponkan を使う WDF 専用のアプリは接続できなくなります。
 
-1. D3XX x64 ドライバー 1.3.0.10 以降をインストールします。
-2. 対応する x64 版の `FTD3XX.dll` を `iota.exe` と同じフォルダ、または `System32` に配置します。
-3. Ponkan を占有する別アプリを終了し、接続前に 3DS 本体の電源を入れて画面を表示します。
+1. Ponkan を使うアプリを終了し、対象のボードに `WU_FTD3XX_Driver` の WinUSB ドライバーを適用します。
+2. `WU_FTD3XXLib/Dynamic/x64/FTD3XXWU.dll` を `iota.exe` と同じフォルダに置きます。
+3. 接続前に 3DS 本体の電源を入れて画面を表示します。
+
+Windows では、接続時に残ったデータの読み捨てが期限を超えるか、最初の構成読み取りがタイムアウトすると、対象の USB ポートをリセットすることがあります。本体の電源が切れていても、機器が一時的に一覧から消えることがあります。接続に失敗したら、電源と再列挙の結果を確認してから明示的に接続してください。
 
 ### 識別子と共有
 

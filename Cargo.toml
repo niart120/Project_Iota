@@ -48,7 +48,7 @@ async-stream = "0.3"
 bytes = "1"
 base64 = "0.23"
 png = "0.18"
-ponkan-device = "0.2"
+ponkan-device = "0.3"
 serialport = { version = "4", default-features = false }
 scopeguard = "1.2"
 serde = {version="1", features=["derive"]}

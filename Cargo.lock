@@ -2089,9 +2089,9 @@ checksum = "08408712871a780d46361a2582b9786e50180ded845c28160e610793650c61ad"
 
 [[package]]
 name = "ponkan-device"
-version = "0.2.0"
+version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2464fc349a80632342a172baeffd805bf90e4687af766476a26108a52a3f7f4f"
+checksum = "a169da53e28c52de7e89bd7e273a298d002eb29284766e02193251aedfff04be"
 dependencies = [
  "libc",
  "libloading 0.8.9",
